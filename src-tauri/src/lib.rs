@@ -1,6 +1,7 @@
 //! MingDesk's core: the menu-bar icon, the board window and the commands the board calls.
 
 mod desk;
+mod hub;
 mod live;
 mod log;
 #[cfg(target_os = "macos")]
@@ -412,6 +413,34 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The Four Ounces hub (kratner/fourounces-hub): while it runs, MingDesk is listed under its one menu-bar icon
+/// and MingDesk's own icon is hidden; when it isn't running, MingDesk's icon comes back.
+fn start_hub(app: &AppHandle) {
+    let (a, b) = (app.clone(), app.clone());
+    hub::start(
+        "live.fourounces.mingdesk",
+        "MingDesk",
+        vec![("open", "Open MingDesk".into()), ("-", String::new()), ("quit", "Quit MingDesk".into())],
+        move |on| {
+            log::event(if on { "hub connected: own menu-bar icon hidden" } else { "hub gone: own menu-bar icon shown" });
+            let h = a.clone();
+            let _ = a.run_on_main_thread(move || {
+                if let Some(t) = h.tray_by_id("mingdesk") {
+                    let _ = t.set_visible(!on);
+                }
+            });
+        },
+        move |cmd| match cmd.action.as_str() {
+            "open" => {
+                log::event("hub menu: Open MingDesk");
+                show_board(&b);
+            }
+            "quit" => b.exit(0),
+            _ => {}
+        },
+    );
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -436,6 +465,7 @@ pub fn run() {
             log::event(&format!("started, version {}", env!("CARGO_PKG_VERSION")));
             // A Dock app with the standard menus; the menu-bar icon stays too (PLAN.md §7.13, 2026-11-22).
             build_tray(app.handle())?;
+            start_hub(app.handle());
             #[cfg(target_os = "macos")]
             {
                 let handle = app.handle().clone();
