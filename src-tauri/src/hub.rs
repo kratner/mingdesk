@@ -3,6 +3,7 @@
 //!
 //! Protocol v1: newline-delimited JSON over a Unix socket at
 //!   ~/Library/Application Support/live.fourounces.hub/hub.sock
+//! or, on Windows, a TCP connection to 127.0.0.1 on the port in %LOCALAPPDATA%\live.fourounces.hub\hub.port
 //! App → hub, once, on connecting:
 //!   {"v":1,"id":"live.fourounces.mingchat","name":"MingChat","actions":[{"id":"open","label":"Open MingChat"},…]}
 //! Hub → app, one line per message:
@@ -33,7 +34,6 @@ pub struct Command {
 
 /// Starts the connection thread. `on_hub(true)` when the hub is there (hide your icon), `on_hub(false)` when it
 /// goes away (show it); `on_command` for each message. Both are called from a background thread.
-#[cfg(unix)]
 pub fn start(
     id: &'static str,
     name: &'static str,
@@ -42,11 +42,8 @@ pub fn start(
     on_command: impl Fn(Command) + Send + 'static,
 ) {
     use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
     use std::time::Duration;
 
-    let Some(home) = std::env::var_os("HOME") else { return };
-    let path = std::path::PathBuf::from(home).join("Library/Application Support/live.fourounces.hub/hub.sock");
     let hello = serde_json::json!({
         "v": 1, "id": id, "name": name,
         "actions": actions.iter().map(|(i, l)| serde_json::json!({ "id": i, "label": l })).collect::<Vec<_>>(),
@@ -55,7 +52,7 @@ pub fn start(
         + "\n";
     let _ = std::thread::Builder::new().name("fourounces-hub".into()).spawn(move || {
         loop {
-            if let Ok(mut s) = UnixStream::connect(&path) {
+            if let Some(mut s) = connect() {
                 if s.write_all(hello.as_bytes()).is_ok() {
                     on_hub(true);
                     if let Ok(r) = s.try_clone() {
@@ -74,12 +71,19 @@ pub fn start(
     });
 }
 
-#[cfg(not(unix))]
-pub fn start(
-    _id: &'static str,
-    _name: &'static str,
-    _actions: Vec<(&'static str, String)>,
-    _on_hub: impl Fn(bool) + Send + 'static,
-    _on_command: impl Fn(Command) + Send + 'static,
-) {
+/// macOS: the hub's Unix socket.
+#[cfg(unix)]
+fn connect() -> Option<std::os::unix::net::UnixStream> {
+    let home = std::env::var_os("HOME")?;
+    let path = std::path::PathBuf::from(home).join("Library/Application Support/live.fourounces.hub/hub.sock");
+    std::os::unix::net::UnixStream::connect(path).ok()
+}
+
+/// Windows: the hub listens on 127.0.0.1 and writes its port to %LOCALAPPDATA%\live.fourounces.hub\hub.port.
+#[cfg(windows)]
+fn connect() -> Option<std::net::TcpStream> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    let path = std::path::PathBuf::from(base).join("live.fourounces.hub").join("hub.port");
+    let port: u16 = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
+    std::net::TcpStream::connect_timeout(&(std::net::Ipv4Addr::LOCALHOST, port).into(), std::time::Duration::from_secs(1)).ok()
 }
