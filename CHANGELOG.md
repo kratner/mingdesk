@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.10 (2026-12-07): M1 preview, under the Four Ounces icon
+
+- **Joins the Four Ounces hub** on the Mac and on Windows: while the hub runs, MingDesk is listed under its one
+  4oz icon in the menu bar or tray (Open MingDesk, Quit MingDesk) and MingDesk's own icon is hidden. Quit the hub
+  and MingDesk's icon comes back. The hub: github.com/kratner/fourounces-hub (0.2.0 or later for Windows).
+
 ## 0.2.9 (2026-11-24): M1 preview
 
 - A display that reports no name (a virtual screen, or one caught mid-switch as the lid closes) is called
