@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.11 (2026-12-09)
+
+- **Rejoins the Four Ounces icon after the hub restarts.** If the Four Ounces hub quit and started again (an update, or sign-in), MingDesk could stay attached to the old one, with its own tray icon showing beside the 4oz icon until MingDesk itself was restarted. It now checks every 10 seconds and moves back under the 4oz icon on its own.
+
 ## 0.2.10 (2026-12-07): M1 preview, under the Four Ounces icon
 
 - **Joins the Four Ounces hub** on the Mac and on Windows: while the hub runs, MingDesk is listed under its one

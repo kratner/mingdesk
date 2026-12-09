@@ -12,6 +12,11 @@
 //! The app stays connected while it runs, so the hub lists exactly the apps that are running. While it is connected
 //! the app hides its own menu-bar icon; when the connection drops (the hub quit) it shows it again and retries
 //! every few seconds, so every app still works on its own.
+//! Watchdog (client 2026-12-09): every 10 s the app writes an empty line (the hub ignores lines after the hello)
+//! and, on Windows, checks that hub.port still names the port it's connected to. A failed write or a new port
+//! means the hub it knew is gone: the connection is closed, the icon comes back, and the retry joins the new hub.
+//! (A PC's MingDesk once stayed attached to a hub that had restarted, with its own icon showing, until it was
+//! restarted itself.)
 
 use serde::Deserialize;
 
@@ -52,9 +57,26 @@ pub fn start(
         + "\n";
     let _ = std::thread::Builder::new().name("fourounces-hub".into()).spawn(move || {
         loop {
-            if let Some(mut s) = connect() {
+            if let Some((mut s, port)) = connect() {
                 if s.write_all(hello.as_bytes()).is_ok() {
                     on_hub(true);
+                    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    if let Ok(mut w) = s.try_clone() {
+                        let done = done.clone();
+                        let _ = std::thread::Builder::new().name("fourounces-hub-watch".into()).spawn(move || {
+                            use std::sync::atomic::Ordering;
+                            while !done.load(Ordering::SeqCst) {
+                                std::thread::sleep(Duration::from_secs(10));
+                                if done.load(Ordering::SeqCst) {
+                                    break;
+                                }
+                                if w.write_all(b"\n").is_err() || current_port() != port {
+                                    let _ = w.shutdown(std::net::Shutdown::Both);
+                                    break;
+                                }
+                            }
+                        });
+                    }
                     if let Ok(r) = s.try_clone() {
                         for line in BufReader::new(r).lines() {
                             let Ok(line) = line else { break };
@@ -63,6 +85,7 @@ pub fn start(
                             }
                         }
                     }
+                    done.store(true, std::sync::atomic::Ordering::SeqCst);
                     on_hub(false);
                 }
             }
@@ -71,19 +94,32 @@ pub fn start(
     });
 }
 
-/// macOS: the hub's Unix socket.
+/// macOS: the hub's Unix socket. (A restarted hub makes a new socket; the write in the watchdog notices the old one
+/// is gone.)
 #[cfg(unix)]
-fn connect() -> Option<std::os::unix::net::UnixStream> {
+fn connect() -> Option<(std::os::unix::net::UnixStream, Option<u16>)> {
     let home = std::env::var_os("HOME")?;
     let path = std::path::PathBuf::from(home).join("Library/Application Support/live.fourounces.hub/hub.sock");
-    std::os::unix::net::UnixStream::connect(path).ok()
+    std::os::unix::net::UnixStream::connect(path).ok().map(|s| (s, None))
+}
+
+#[cfg(unix)]
+fn current_port() -> Option<u16> {
+    None
 }
 
 /// Windows: the hub listens on 127.0.0.1 and writes its port to %LOCALAPPDATA%\live.fourounces.hub\hub.port.
 #[cfg(windows)]
-fn connect() -> Option<std::net::TcpStream> {
+fn connect() -> Option<(std::net::TcpStream, Option<u16>)> {
+    let port = current_port()?;
+    let s = std::net::TcpStream::connect_timeout(&(std::net::Ipv4Addr::LOCALHOST, port).into(), std::time::Duration::from_secs(1)).ok()?;
+    Some((s, Some(port)))
+}
+
+/// The port the running hub wrote, if any.
+#[cfg(windows)]
+fn current_port() -> Option<u16> {
     let base = std::env::var_os("LOCALAPPDATA")?;
     let path = std::path::PathBuf::from(base).join("live.fourounces.hub").join("hub.port");
-    let port: u16 = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
-    std::net::TcpStream::connect_timeout(&(std::net::Ipv4Addr::LOCALHOST, port).into(), std::time::Duration::from_secs(1)).ok()
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
