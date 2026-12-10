@@ -132,7 +132,7 @@ const shot = async (seconds) => {
   beats[beats.length - 1].push({ file, seconds });
 };
 
-await open('view=list');
+await open('view=desk');
 
 // 1. Title
 beat();
@@ -145,7 +145,31 @@ await card(
 await shot(4);
 await card('');
 
-// 2. List view
+// 2. Desk view first: it's the picture nobody else has (and a tour stop in the Bright Hall is short).
+// Then click a spot to list what's stacked there.
+beat();
+await caption('DESK', 'A picture of your screens: each display to scale, where it really sits.');
+await shot(5);
+
+beat();
+// Click a spot: every window stacked there.
+await caption('STACK', 'Click a spot to list every window stacked there, front to back.');
+const middle = page.locator('.screen').nth(1);
+const mb = await middle.boundingBox();
+const spot = { x: mb.x + mb.width * 0.42, y: mb.y + mb.height * 0.45 };
+await page.mouse.move(spot.x, spot.y);
+await page.waitForTimeout(250);
+await shot(1.6);
+await page.mouse.click(spot.x, spot.y);
+await page.waitForTimeout(400);
+await shot(3.6);
+await page.keyboard.press('Escape');
+
+
+// List view
+await open('view=list');
+
+// 3. List view
 beat();
 await caption('LIST', 'Every window on every display, front to back. Kept up to date live.');
 await shot(4.5);
@@ -188,27 +212,6 @@ await page.waitForTimeout(300);
 await caption('BY APP', 'Or group them by app, and bring all of an app’s windows forward.');
 await shot(4.5);
 await page.getByRole('button', { name: 'By display' }).click();
-
-// 5. Desk view, then the windows at one spot
-beat();
-await page.getByRole('button', { name: 'Desk', exact: true }).click();
-await page.locator('.screen').first().waitFor();
-await page.waitForTimeout(500);
-await caption('DESK', 'A picture of your screens: each display to scale, where it really sits.');
-await shot(4.5);
-
-// Click a spot: every window stacked there.
-await caption('STACK', 'Click a spot to list every window stacked there, front to back.');
-const middle = page.locator('.screen').nth(1);
-const mb = await middle.boundingBox();
-const spot = { x: mb.x + mb.width * 0.42, y: mb.y + mb.height * 0.45 };
-await page.mouse.move(spot.x, spot.y);
-await page.waitForTimeout(250);
-await shot(1.6);
-await page.mouse.click(spot.x, spot.y);
-await page.waitForTimeout(400);
-await shot(3.6);
-await page.keyboard.press('Escape');
 
 // 6. Display setups: a missing monitor shows as a ghost
 beat();
