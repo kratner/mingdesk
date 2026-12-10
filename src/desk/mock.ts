@@ -10,11 +10,14 @@ const MIDDLE: Rect = { x: 2048, y: 0, w: 1920, h: 1080 };
 const RIGHT: Rect = { x: 3968, y: 0, w: 1920, h: 1080 };
 
 let nextId = 100;
+// One made-up process id per app (as a real desk has), so "By app" groups each app's windows on their own.
+const pids = new Map<string, number>();
+const pidOf = (app: string) => pids.get(app) ?? (pids.set(app, 500 + pids.size), pids.get(app)!);
 function win(app: string, title: string, frame: Rect, more: Partial<WindowInfo> = {}): WindowInfo {
   const id = nextId++;
   return {
     id,
-    pid: 500 + app.length,
+    pid: pidOf(app),
     app,
     appId: `com.example.${app.toLowerCase().replace(/\s+/g, '')}`,
     title,

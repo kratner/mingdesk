@@ -10,7 +10,8 @@
     "tauri": "tauri",
     "icons": "node scripts/icons.mjs",
     "app": "sh scripts/build-app.sh",
-    "test": "cd src-tauri && cargo test"
+    "test": "cd src-tauri && cargo test",
+    "promo": "npm run build && node scripts/promo-video.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
