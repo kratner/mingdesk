@@ -67,3 +67,32 @@ export type Action =
   | { kind: 'minimize'; window: number }
   | { kind: 'close'; window: number }
   | { kind: 'bringAppForward'; pid: number };
+
+/** A saved desk in the list (src-tauri/src/service.rs). */
+export interface SnapshotSummary {
+  id: number;
+  name: string | null;
+  automatic: boolean;
+  /** This sign-in's automatic one, still being brought up to date. */
+  current: boolean;
+  /** Milliseconds since 1970. */
+  taken: number;
+  windows: number;
+  apps: string[];
+}
+
+export interface RestoreProgress {
+  snapshot: number;
+  total: number;
+  placed: number;
+  done: boolean;
+  missing: { app: string; title: string; why: string }[];
+}
+
+export interface Snapshots {
+  supported: boolean;
+  snapshots: SnapshotSummary[];
+  /** The desk from before the last restart, until it's restored or dismissed. */
+  offer: number | null;
+  restore: RestoreProgress | null;
+}

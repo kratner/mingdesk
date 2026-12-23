@@ -170,6 +170,25 @@ pub struct Snapshot {
     pub desktops: Vec<Desktop>,
 }
 
+/// What it takes to bring a window back after its app has quit, beyond `WindowInfo` (snapshots.rs).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Reopen {
+    /// A Windows Store app's id (AUMID): its exe can't be started by path, and the path changes on every update.
+    pub store_id: Option<String>,
+    /// The folder a File Explorer window shows.
+    pub folder: Option<String>,
+    pub maximized: bool,
+}
+
+/// How a window should sit once it's placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sit {
+    Normal,
+    Maximized,
+    Minimized,
+}
+
 /// What changed, as a platform reports it to MingDesk's live refresh (live.rs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
@@ -205,6 +224,33 @@ pub trait Platform: Send + Sync {
     /// Starts telling `sink` about changes, for as long as MingDesk runs. Platforms that can't watch leave it
     /// to the refresh's timer.
     fn watch(&self, _sink: Sink) {}
+
+    /// Whether this platform can reopen apps and place windows (the methods below). The board hides snapshots
+    /// where it can't.
+    fn can_restore(&self) -> bool {
+        false
+    }
+    /// What each window needs to be reopened, in the same order.
+    fn reopen_details(&self, windows: &[WindowInfo]) -> Vec<Reopen> {
+        vec![Reopen::default(); windows.len()]
+    }
+    /// Starts an app, or opens the folder for a file manager's window. Returns before its window shows.
+    fn launch(&self, _app_id: &str, _how: &Reopen) -> Result<(), String> {
+        Err("MingDesk can't reopen apps on this system yet.".into())
+    }
+    fn place(&self, _window: u32, _frame: Rect, _sit: Sit) -> Result<(), String> {
+        Err("MingDesk can't move windows on this system yet.".into())
+    }
+    /// Puts these windows in this stacking order, back-most first, without activating any.
+    fn restack(&self, _back_to_front: &[u32]) {}
+    /// Identifies this sign-in: the same until the user signs out or the computer restarts.
+    fn session(&self) -> Option<String> {
+        None
+    }
+    /// True while the user is being signed out or the computer is shutting down (apps are closing).
+    fn ending(&self) -> bool {
+        false
+    }
 
     /// The app's icon as a PNG, from its `WindowInfo::app_id`, about 64 px square. None when the OS has none to
     /// give, or the platform doesn't read icons yet: the board then shows the app's initial.
@@ -245,6 +291,10 @@ pub mod fake {
         pub snapshots_taken: Mutex<u32>,
         /// The sink MingDesk passed to `watch`, so a test can report changes.
         pub sink: Mutex<Option<Sink>>,
+        /// Windows an app opens when it's launched, by app id.
+        pub opens: Mutex<Vec<(String, WindowInfo)>>,
+        pub ending: Mutex<bool>,
+        pub session: Mutex<String>,
     }
 
     impl FakePlatform {
@@ -257,6 +307,9 @@ pub mod fake {
                 actions: Mutex::new(Vec::new()),
                 snapshots_taken: Mutex::new(0),
                 sink: Mutex::new(None),
+                opens: Mutex::new(Vec::new()),
+                ending: Mutex::new(false),
+                session: Mutex::new("first".into()),
             }
         }
 
@@ -346,6 +399,41 @@ pub mod fake {
         }
         fn bring_app_forward(&self, pid: i32) -> Result<(), String> {
             self.record("forward", pid.into())
+        }
+        fn can_restore(&self) -> bool {
+            true
+        }
+        fn launch(&self, app_id: &str, _how: &Reopen) -> Result<(), String> {
+            self.actions.lock().unwrap().push(format!("launch {app_id}"));
+            let mut opens = self.opens.lock().unwrap();
+            if !opens.iter().any(|(a, _)| a == app_id) {
+                return Err("not installed".into());
+            }
+            let mut snap = self.snapshot.lock().unwrap();
+            opens.retain(|(a, w)| {
+                if a == app_id {
+                    snap.windows.push(w.clone());
+                }
+                a != app_id
+            });
+            Ok(())
+        }
+        fn place(&self, window: u32, frame: Rect, sit: Sit) -> Result<(), String> {
+            self.record(if sit == Sit::Minimized { "place-min" } else { "place" }, window.into())?;
+            let mut snap = self.snapshot.lock().unwrap();
+            let w = snap.windows.iter_mut().find(|w| w.id == window).unwrap();
+            w.frame = frame;
+            w.minimized = sit == Sit::Minimized;
+            Ok(())
+        }
+        fn restack(&self, back_to_front: &[u32]) {
+            self.actions.lock().unwrap().push(format!("restack {back_to_front:?}"));
+        }
+        fn session(&self) -> Option<String> {
+            Some(self.session.lock().unwrap().clone())
+        }
+        fn ending(&self) -> bool {
+            *self.ending.lock().unwrap()
         }
     }
 

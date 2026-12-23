@@ -13,14 +13,14 @@ use ::windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId}
 use ::windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
 use ::windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, HWND_TOP, IsIconic, IsWindow,
-    PostMessageW, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    PostMessageW, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SetForegroundWindow, SetWindowPos, ShowWindowAsync, WM_CLOSE,
 };
 use std::time::{Duration, Instant};
 
 const GONE: &str = "That window has closed.";
 
-fn alive(id: u32) -> Result<HWND, String> {
+pub fn alive(id: u32) -> Result<HWND, String> {
     let h = hwnd(id);
     // SAFETY: IsWindow accepts any value and says whether it's a window.
     if unsafe { IsWindow(Some(h)) }.as_bool() {
@@ -121,6 +121,12 @@ pub fn bring_forward(back_to_front: &[u32]) -> Result<(), String> {
     let Some(front) = back_to_front.last() else {
         return Err("That app has no windows on this desktop.".into());
     };
+    raise(back_to_front);
+    focus(*front)
+}
+
+/// Raises each window in turn without activating it, so the last one ends up on top.
+pub fn raise(back_to_front: &[u32]) {
     for id in back_to_front {
         let h = hwnd(*id);
         // SAFETY: moves only the stacking order; never activates, never waits on the app.
@@ -132,9 +138,8 @@ pub fn bring_forward(back_to_front: &[u32]) -> Result<(), String> {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
             );
         }
     }
-    focus(*front)
 }

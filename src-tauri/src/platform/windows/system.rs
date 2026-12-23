@@ -260,3 +260,12 @@ mod tests {
         assert_eq!(smbios_model(&cut), None, "a truncated table");
     }
 }
+
+/// How many times this Windows has started, as the prefetcher counts it.
+pub fn boot_count() -> Option<u32> {
+    number(
+        HKEY_LOCAL_MACHINE,
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters",
+        "BootId",
+    )
+}

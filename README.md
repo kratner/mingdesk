@@ -184,3 +184,21 @@ MIT: see [LICENSE](LICENSE). The bundled fonts keep their own OFL licences (`pub
 <p align="center">
   <a href="https://fourounces.live/">A Four Ounces tool</a> · by Keith Ratner
 </p>
+
+## Command line and AI agents
+
+With MingDesk running (Node 22.18 or later):
+
+```sh
+cd agent && npm install && cd ..
+bin/mingdesk ls                      # every window, by display
+bin/mingdesk window focus 12345
+bin/mingdesk snapshot take before the update
+bin/mingdesk snapshots list
+bin/mingdesk snapshot restore 3
+bin/mingdesk help                    # everything; --json on any command
+
+claude mcp add mingdesk -s user -- node --no-warnings /path/to/mingdesk/agent/mcp.ts
+```
+
+Snapshots work on Windows so far. Tests: `cd agent && npm test` (needs Rust; uses made-up windows).

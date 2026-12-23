@@ -14,13 +14,14 @@ mod desktops;
 mod displays;
 mod icons;
 mod list;
+mod reopen;
 mod rules;
 mod system;
 mod watch;
 
 pub use system::{model, os_version};
 
-use super::{Desktop, Permission, Platform, Sink, Snapshot, WindowInfo};
+use super::{Desktop, Permission, Platform, Rect, Reopen, Sink, Sit, Snapshot, WindowInfo};
 use ::windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
@@ -201,6 +202,29 @@ impl Platform for WinPlatform {
         watch::start(sink);
     }
 
+    fn can_restore(&self) -> bool {
+        true
+    }
+    fn reopen_details(&self, windows: &[WindowInfo]) -> Vec<Reopen> {
+        reopen::details(windows)
+    }
+    fn launch(&self, app_id: &str, how: &Reopen) -> Result<(), String> {
+        reopen::launch(app_id, how)
+    }
+    fn place(&self, window: u32, frame: Rect, sit: Sit) -> Result<(), String> {
+        let _physical = PhysicalPixels::enter();
+        reopen::place(window, frame, sit)
+    }
+    fn restack(&self, back_to_front: &[u32]) {
+        actions::raise(back_to_front);
+    }
+    fn session(&self) -> Option<String> {
+        reopen::session()
+    }
+    fn ending(&self) -> bool {
+        reopen::ending()
+    }
+
     fn app_icon(&self, app_id: &str) -> Option<Vec<u8>> {
         icons::icon(app_id)
     }
@@ -318,6 +342,99 @@ mod probe {
             opened > 0 && minimized > 0 && focused > 0 && created > 0 && closed > 0,
             "every step was heard"
         );
+    }
+
+    /// Moves a console window of its own. Windows may give it focus for a moment as it starts; moving it must not.
+    /// `cargo test --lib e2e_place -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn e2e_place_own_window() {
+        let title = format!("mingdesk-place-{}", std::process::id());
+        // `start /min` opens it minimized without activating it.
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd")
+            .raw_arg(format!("/c start \"\" /min conhost.exe cmd /c \"title {title}& ping -n 12 127.0.0.1 >nul\""))
+            .status()
+            .unwrap();
+        let find = || read().windows.into_iter().find(|w| w.title.contains(&title));
+        let started = Instant::now();
+        let w = loop {
+            if let Some(w) = find() {
+                break w;
+            }
+            assert!(started.elapsed() < Duration::from_secs(8), "the window never showed");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        for d in read().displays {
+            let want = Rect::new(d.frame.x + 120.0, d.frame.y + 90.0, 700.0, 420.0);
+            WinPlatform.place(w.id, want, Sit::Normal).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            let now = find().unwrap();
+            println!("{}: wanted {want:?}, got {:?}; minimized {}, focused {} (before: {})", d.name, now.frame, now.minimized, now.focused, w.focused);
+            assert!(!now.minimized && (w.focused || !now.focused));
+            // A console's size snaps to whole characters; its place must be exact.
+            assert!((now.frame.x - want.x).abs() <= 2.0 && (now.frame.y - want.y).abs() <= 2.0);
+            assert!((now.frame.w - want.w).abs() <= 24.0 && (now.frame.h - want.h).abs() <= 40.0);
+        }
+        WinPlatform.place(w.id, w.frame, Sit::Minimized).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(find().unwrap().minimized);
+        println!("session {:?}, ending {}", WinPlatform.session(), WinPlatform.ending());
+        assert!(WinPlatform.session().is_some() && !WinPlatform.ending());
+    }
+
+    /// A snapshot of two File Explorer windows of its own, closed and then restored. Takes focus: ask first.
+    /// `cargo test --lib e2e_snapshot -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn e2e_snapshot_round_trip() {
+        use crate::snapshots;
+        let root = std::env::temp_dir().join(format!("mingdesk-snap-e2e-{}", std::process::id()));
+        let names = ["mingdesk-snap-a", "mingdesk-snap-b"];
+        let find = |n: &str| read().windows.into_iter().find(|w| w.title.starts_with(n));
+        let wait = |n: &str, there: bool| {
+            for _ in 0..60 {
+                if find(n).is_some() == there {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            panic!("{n}: expected there={there}");
+        };
+        let main = read().displays.into_iter().find(|d| d.main).unwrap().frame;
+        let mut want = Vec::new();
+        for (i, n) in names.iter().enumerate() {
+            let dir = root.join(n);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::process::Command::new("explorer").arg(format!("/n,{}", dir.display())).spawn().unwrap();
+            wait(n, true);
+            let at = Rect::new(main.x + 80.0 + 500.0 * i as f64, main.y + 60.0, 900.0, 600.0);
+            WinPlatform.place(find(n).unwrap().id, at, Sit::Normal).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            want.push(find(n).unwrap().frame);
+        }
+        let mut saved = snapshots::capture(&WinPlatform, 0).unwrap();
+        saved.windows.retain(|w| names.iter().any(|n| w.title.starts_with(n)));
+        assert!(saved.windows.iter().all(|w| w.reopen.folder.is_some()), "{saved:?}");
+        for n in names {
+            WinPlatform.close(find(n).unwrap().id).unwrap();
+            wait(n, false);
+        }
+        let done = snapshots::restore(&WinPlatform, &saved, |_| {}, std::thread::sleep).unwrap();
+        println!("{done:?}");
+        let got: Vec<_> = names.iter().map(|n| find(n).map(|w| w.frame)).collect();
+        for n in names {
+            if let Some(w) = find(n) {
+                let _ = WinPlatform.close(w.id);
+                wait(n, false);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!((done.placed, done.missing.len()), (2, 0));
+        for (g, w) in got.iter().zip(&want) {
+            let g = g.expect("came back");
+            assert!((g.x - w.x).abs() <= 2.0 && (g.y - w.y).abs() <= 2.0 && (g.w - w.w).abs() <= 2.0 && (g.h - w.h).abs() <= 2.0, "{g:?} vs {w:?}");
+        }
     }
 
     /// What MingDesk sees on this PC. Reads only; opens, focuses and changes nothing.

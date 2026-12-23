@@ -1,0 +1,7 @@
+{
+  "name": "mingdesk-agent",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --no-warnings --test test/*.test.ts" },
+  "dependencies": { "@modelcontextprotocol/sdk": "^1.32.2", "zod": "^4.6.7" }
+}

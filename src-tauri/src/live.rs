@@ -82,7 +82,7 @@ pub fn load(path: &Path) -> Known {
 }
 
 /// Writes through a temporary file, so a crash mid-write never leaves a half file.
-pub fn save(path: &Path, known: &Known) -> Result<(), String> {
+pub fn save<T: serde::Serialize>(path: &Path, known: &T) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }

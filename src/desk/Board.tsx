@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { DeskView, FILL_KEY, MAX_ZOOM, clampZoom, initialFill } from './DeskView';
 import { ListView, type Grouping } from './ListView';
+import { SnapshotBar } from './SnapshotBar';
 import { act, adoptSetup, forgetSetup, getDesk, renameSetup, watchDesk } from './api';
 import type { Action, Desk, SetupSummary } from './types';
 
@@ -123,6 +124,7 @@ export function Board() {
           onRename={(id, name) => run(() => renameSetup(id, name))()}
           onForget={(id) => run(() => forgetSetup(id))()}
         />
+        <SnapshotBar onError={setError} />
         <div className="toolbar">
           <div className="seg" role="group" aria-label="View">
             <button type="button" aria-pressed={view === 'list'} onClick={() => choose('list')}>

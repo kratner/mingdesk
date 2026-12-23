@@ -333,3 +333,25 @@ img.app-badge.app-icon { display: inline-block; background: none; border-radius:
 .no-flex-gap .screen-tray { bottom: 0; }
 .no-flex-gap .offscreen-note > * { margin-right: 6px; margin-bottom: 6px; }
 .no-flex-gap .offscreen-note { margin-bottom: -6px; }
+
+/* Snapshots: the desk saved to come back after a restart. Margins, not gap, so old WebKit spaces them too. */
+.snaps { border: 1px solid var(--fo-line); border-radius: var(--fo-radius-md); background: var(--fo-surface); padding: 10px 14px; font-size: 13px; }
+.snaps-head { display: flex; flex-wrap: wrap; align-items: center; }
+.snaps-head > * { margin-right: 8px; }
+.snaps .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--fo-muted); }
+.snaps-offer { display: flex; flex-wrap: wrap; align-items: center; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--fo-line); }
+.snaps-offer > * { margin-right: 10px; }
+.snaps-list, .snaps-missing { list-style: none; margin: 8px 0 0; padding: 0; max-height: 220px; overflow-y: auto; }
+.snaps-list li { display: flex; align-items: center; padding: 5px 0; border-top: 1px solid var(--fo-line); }
+.snaps-list li > * { margin-right: 8px; flex-shrink: 0; }
+.snaps-list .apps { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snaps-missing li { padding: 2px 0; color: var(--fo-muted); overflow-wrap: anywhere; }
+
+/* Settings */
+.top-settings { margin-left: auto; }
+.settings { margin-bottom: 24px; border: 1px solid var(--fo-line); border-radius: var(--fo-radius-md); background: var(--fo-surface); padding: 14px; font-size: 13px; }
+.settings-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.settings-head h2 { margin: 0; font-size: 15px; }
+.settings .option { display: flex; align-items: flex-start; cursor: pointer; }
+.settings .option input { margin: 2px 8px 0 0; accent-color: var(--fo-gold); }
+.settings .option .meta { display: block; margin-top: 2px; }

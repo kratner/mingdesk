@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { FourOuncesMark } from './FourOuncesMark';
 import { Board } from './desk/Board';
 import { exportDesk, inTauri } from './desk/api';
+import { Settings } from './Settings';
 import { setOsName } from './desk/format';
 
 type Permission = 'granted' | 'missing' | 'notNeeded';
@@ -19,6 +20,7 @@ export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [justGranted, setJustGranted] = useState(false);
+  const [settings, setSettings] = useState(false);
   const [exported, setExported] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -84,6 +86,9 @@ export default function App() {
         <img className="app-icon" src="/mingdesk.svg" alt="" width={28} height={28} />
         <h1>MingDesk</h1>
         {status && status.permission !== 'missing' && <span className="pill ok">Ready</span>}
+        <button type="button" className="small top-settings" aria-expanded={settings} onClick={() => setSettings(!settings)}>
+          Settings
+        </button>
       </header>
 
       <div className="body">
@@ -96,6 +101,7 @@ export default function App() {
         </nav>
 
         <main className="main">
+          {settings && <Settings onClose={() => setSettings(false)} />}
           {error && (
             <div className="banner danger" role="alert">
               {error}

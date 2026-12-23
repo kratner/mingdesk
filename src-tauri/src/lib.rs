@@ -1,5 +1,6 @@
 //! MingDesk's core: the menu-bar icon, the board window and the commands the board calls.
 
+mod agent;
 mod desk;
 mod hub;
 mod live;
@@ -7,6 +8,8 @@ mod log;
 #[cfg(target_os = "macos")]
 mod mac_app;
 mod platform;
+mod service;
+mod snapshots;
 
 use platform::{Change, Permission, Platform};
 use serde::Serialize;
@@ -18,8 +21,12 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 const BOARD: &str = "main";
+/// How MingDesk is started at sign-in, when that setting is on.
+const AT_SIGN_IN: &str = "--at-sign-in";
 
-type PlatformState = Box<dyn Platform>;
+type PlatformState = Arc<dyn Platform>;
+/// Snapshots of the desk; set up once the settings folder is known.
+type SnapState = Arc<service::Service>;
 /// Displays and setups seen so far (PLAN.md §9), saved to known.json in MingDesk's settings folder.
 type KnownState = Mutex<desk::Known>;
 /// Nudges the refresh thread, e.g. when the board is shown.
@@ -27,6 +34,8 @@ type NudgeState = Mutex<Option<Sender<Change>>>;
 
 /// The event the board listens to for a changed desk.
 const DESK_EVENT: &str = "desk";
+/// ...and for a snapshot taken, deleted, or being restored.
+const SNAPSHOTS_EVENT: &str = "snapshots";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -202,11 +211,13 @@ fn search(
 }
 
 #[tauri::command]
-fn act(
-    app: AppHandle,
-    platform: State<'_, PlatformState>,
-    action: desk::Action,
-) -> Result<(), String> {
+fn act(app: AppHandle, action: desk::Action) -> Result<(), String> {
+    act_on(&app, action)
+}
+
+/// What the board and the command line both do with a window.
+fn act_on(app: &AppHandle, action: desk::Action) -> Result<(), String> {
+    let platform = app.state::<PlatformState>();
     use desk::Action::*;
     // MingDesk's own board is listed too; act on it through Tauri, not Accessibility.
     let own = std::process::id() as i32;
@@ -223,11 +234,84 @@ fn act(
         .get_webview_window(BOARD)
         .ok_or("The board is missing.")?;
     match action {
-        Focus { .. } | BringAppForward { .. } => show_board(&app),
+        Focus { .. } | BringAppForward { .. } => show_board(app),
         Minimize { .. } => board.minimize().map_err(|e| e.to_string())?,
         // Closing the board hides it, as its own close button does.
         Close { .. } => board.hide().map_err(|e| e.to_string())?,
     }
+    Ok(())
+}
+
+#[tauri::command]
+fn snapshots(snaps: State<'_, SnapState>) -> Result<service::View, String> {
+    snaps.view()
+}
+
+/// Async, so reading every window's app and folder doesn't hold up the board.
+#[tauri::command(async)]
+fn take_snapshot(snaps: State<'_, SnapState>, name: Option<String>) -> Result<u64, String> {
+    snaps.take(name)
+}
+
+#[tauri::command]
+fn restore_snapshot(snaps: State<'_, SnapState>, id: u64) -> Result<(), String> {
+    snaps.restore(id)
+}
+
+#[tauri::command]
+fn delete_snapshot(snaps: State<'_, SnapState>, id: u64) -> Result<(), String> {
+    snaps.delete(id)
+}
+
+#[tauri::command]
+fn dismiss_snapshot(snaps: State<'_, SnapState>, id: u64) -> Result<(), String> {
+    snaps.dismiss(id)
+}
+
+/// "Start MingDesk when I sign in": off until the user turns it on. The OS holds the setting (the Run key on
+/// Windows, a LaunchAgent on the Mac), so what the board shows is what will happen.
+#[tauri::command]
+fn starts_at_sign_in(app: AppHandle) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_starts_at_sign_in(app: AppHandle, on: bool) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let auto = app.autolaunch();
+    if on { auto.enable() } else { auto.disable() }.map_err(|e| e.to_string())
+}
+
+/// Whether to open the board as MingDesk starts: always when the user opened it; at sign-in only when there's a
+/// desk to offer back, and quietly in the tray otherwise.
+fn opens_board(at_sign_in: bool, offer: bool) -> bool {
+    !at_sign_in || offer
+}
+
+/// Snapshots, and the pipe or socket the command line and MCP server use.
+fn start_snapshots(app: &AppHandle) -> tauri::Result<()> {
+    let config = app.path().app_config_dir()?;
+    std::fs::create_dir_all(&config)?;
+    let platform = app.state::<PlatformState>().inner().clone();
+    let handle = app.clone();
+    let service = service::Service::new(platform.clone(), config.join("snapshots.json"), move || {
+        let _ = handle.emit(SNAPSHOTS_EVENT, ());
+    });
+    service.start_keeping();
+    app.manage::<SnapState>(service.clone());
+    let (a, b) = (app.clone(), app.clone());
+    agent::start(
+        agent::address(&config),
+        agent::Api {
+            service,
+            platform: platform.name(),
+            desk: Box::new(move || {
+                desk_of(a.state::<PlatformState>().inner().as_ref(), a.state::<KnownState>().inner())
+            }),
+            act: Box::new(move |action| act_on(&b, action)),
+        },
+    );
     Ok(())
 }
 
@@ -355,7 +439,7 @@ fn start_live(app: &AppHandle) {
                     Ok(step) => {
                         if step.save_known
                             && let Some(path) = known_path(&app)
-                            && let Err(e) = live::save(&path, &known)
+                            && let Err(e) = live::save(&path, &*known)
                         {
                             eprintln!("MingDesk: couldn't save known displays: {e}");
                         }
@@ -445,7 +529,11 @@ fn start_hub(app: &AppHandle) {
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .manage::<PlatformState>(platform::current())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![AT_SIGN_IN]),
+        ))
+        .manage::<PlatformState>(Arc::from(platform::current()))
         .manage::<KnownState>(Mutex::new(desk::Known::default()))
         .manage::<NudgeState>(Mutex::new(None))
         .invoke_handler(tauri::generate_handler![
@@ -459,7 +547,14 @@ pub fn run() {
             rename_setup,
             forget_setup,
             export_desk,
-            app_icon
+            app_icon,
+            snapshots,
+            take_snapshot,
+            restore_snapshot,
+            delete_snapshot,
+            dismiss_snapshot,
+            starts_at_sign_in,
+            set_starts_at_sign_in
         ])
         .setup(|app| {
             log::event(&format!("started, version {}", env!("CARGO_PKG_VERSION")));
@@ -477,9 +572,14 @@ pub fn run() {
             if let Some(path) = known_path(app.handle()) {
                 *app.state::<KnownState>().lock().unwrap() = live::load(&path);
             }
+            start_snapshots(app.handle())?;
             start_live(app.handle());
             // Launching MingDesk opens the board, as any Mac app opens its window.
-            show_board(app.handle());
+            let at_sign_in = std::env::args().any(|a| a == AT_SIGN_IN);
+            let offer = app.state::<SnapState>().view().is_ok_and(|v| v.offer.is_some());
+            if opens_board(at_sign_in, offer) {
+                show_board(app.handle());
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -578,6 +678,12 @@ mod tests {
         *p.permission.lock().unwrap() = Permission::Granted;
         assert_eq!(desk_of(&p, &known).unwrap().displays.len(), 1);
         assert_eq!(known.lock().unwrap().displays.len(), 1);
+    }
+
+    #[test]
+    fn at_sign_in_the_board_opens_only_to_offer_the_desk_back() {
+        assert!(opens_board(false, false) && opens_board(false, true) && opens_board(true, true));
+        assert!(!opens_board(true, false));
     }
 
     #[test]

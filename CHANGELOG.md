@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 (not released yet)
+
+- **Snapshots (Windows): bring your desk back after a restart.** Take snapshot saves which apps are open and where
+  their windows sit; Restore starts the ones that aren't open and puts every window back, on its display, minimized
+  or maximized as it was, and lists anything that didn't return. MingDesk also keeps one automatically, brought up
+  to date every minute, and offers it the next time it opens after a restart. File Explorer windows reopen on their
+  folders. Restoring never closes anything. Not saved: what's inside a window, how an app was started, and which
+  virtual desktop it was on.
+- **Settings**, with its first option: start MingDesk when you sign in. Off unless you turn it on. Started that way,
+  MingDesk waits in the tray, and opens the board only when it has a desk to offer back.
+- **Command line and MCP server** (`bin/mingdesk`, `agent/mcp.ts`; Node 22.18 or later): list, search, focus and
+  minimize windows, and list, take and restore snapshots, from a script or an AI agent. They talk to the running
+  MingDesk over a local channel only you can write to. Closing windows and deleting snapshots are command line only.
+
 ## 0.2.11 (2026-12-09)
 
 - **Rejoins the Four Ounces icon after the hub restarts.** If the Four Ounces hub quit and started again (an update, or sign-in), MingDesk could stay attached to the old one, with its own tray icon showing beside the 4oz icon until MingDesk itself was restarted. It now checks every 10 seconds and moves back under the 4oz icon on its own.

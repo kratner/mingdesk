@@ -4,7 +4,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { mockDesk } from './mock';
-import type { Action, Desk } from './types';
+import type { Action, Desk, Snapshots } from './types';
 
 export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -125,4 +125,71 @@ export function appIcon(appId: string): Promise<string | null> {
     asking.set(appId, p);
   }
   return p;
+}
+
+// Snapshots. In the browser preview, `?offer` shows the board as it is after a restart.
+let mockSnaps: Snapshots | null = null;
+const snapListeners = new Set<() => void>();
+function mockSnapshots(): Snapshots {
+  const offer = new URLSearchParams(window.location.search).has('offer');
+  mockSnaps ??= {
+    supported: true,
+    snapshots: [
+      { id: 2, name: null, automatic: true, current: !offer, taken: Date.now() - 3 * 60_000, windows: 9, apps: ['Safari', 'Notes', 'Mail', 'Finder', 'Terminal'] },
+      { id: 1, name: 'Quarterly report', automatic: false, current: false, taken: Date.now() - 26 * 3_600_000, windows: 4, apps: ['Excel', 'Finder', 'Safari'] },
+    ],
+    offer: offer ? 2 : null,
+    restore: null,
+  };
+  return mockSnaps;
+}
+const snapsChanged = () => snapListeners.forEach((f) => f());
+
+export async function getSnapshots(): Promise<Snapshots> {
+  return inTauri ? invoke<Snapshots>('snapshots') : JSON.parse(JSON.stringify(mockSnapshots()));
+}
+
+export async function watchSnapshots(onChange: () => void): Promise<() => void> {
+  if (inTauri) return listen('snapshots', onChange);
+  const mine = () => onChange(); // its own entry, so one listener's stop can't remove another's
+  snapListeners.add(mine);
+  return () => snapListeners.delete(mine);
+}
+
+export async function takeSnapshot(name: string): Promise<void> {
+  if (inTauri) return void (await invoke('take_snapshot', { name: name || null }));
+  const s = mockSnapshots();
+  s.snapshots.unshift({ id: Date.now(), name: name || null, automatic: false, current: false, taken: Date.now(), windows: 9, apps: ['Safari', 'Notes'] });
+  snapsChanged();
+}
+
+export async function restoreSnapshot(id: number): Promise<void> {
+  if (inTauri) return invoke('restore_snapshot', { id });
+  const s = mockSnapshots();
+  s.offer = null;
+  s.restore = { snapshot: id, total: 9, placed: 8, done: true, missing: [{ app: 'Terminal', title: 'build', why: "The app didn't open this window again." }] };
+  snapsChanged();
+}
+
+export async function deleteSnapshot(id: number): Promise<void> {
+  if (inTauri) return invoke('delete_snapshot', { id });
+  const s = mockSnapshots();
+  s.snapshots = s.snapshots.filter((x) => x.id !== id);
+  snapsChanged();
+}
+
+export async function dismissSnapshot(id: number): Promise<void> {
+  if (inTauri) return invoke('dismiss_snapshot', { id });
+  mockSnapshots().offer = null;
+  snapsChanged();
+}
+
+let mockSignIn = false;
+export async function startsAtSignIn(): Promise<boolean> {
+  return inTauri ? invoke<boolean>('starts_at_sign_in') : mockSignIn;
+}
+
+export async function setStartsAtSignIn(on: boolean): Promise<void> {
+  if (inTauri) return invoke('set_starts_at_sign_in', { on });
+  mockSignIn = on;
 }
