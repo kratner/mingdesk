@@ -77,6 +77,7 @@ pub fn start(sink: Sink) {
     // SAFETY: the callback is a plain function that lives for the whole program.
     unsafe { CGDisplayRegisterReconfigurationCallback(display_changed, std::ptr::null_mut()) };
     watch_workspace();
+    super::reopen::watch_ending();
     let _ = std::thread::Builder::new()
         .name("mingdesk-ax-observers".into())
         .spawn(move || observe(rx));
@@ -109,13 +110,18 @@ fn watch_workspace() {
             ("NSWorkspaceDidHideApplicationNotification", false),
             ("NSWorkspaceDidUnhideApplicationNotification", false),
             ("NSWorkspaceDidActivateApplicationNotification", false),
+            ("NSWorkspaceWillPowerOffNotification", false),
         ] {
             let space_switch = name == "NSWorkspaceActiveSpaceDidChangeNotification";
+            let ending = name == "NSWorkspaceWillPowerOffNotification";
             let short = name
                 .trim_start_matches("NSWorkspace")
                 .trim_end_matches("Notification");
             let block = RcBlock::new(move |_note: *mut AnyObject| {
                 crate::log::event(&format!("workspace: {short}"));
+                if ending {
+                    super::reopen::set_ending(true);
+                }
                 if apps_changed {
                     resync();
                 }

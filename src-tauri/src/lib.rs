@@ -23,6 +23,9 @@ use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 const BOARD: &str = "main";
 /// How MingDesk is started at sign-in, when that setting is on.
 const AT_SIGN_IN: &str = "--at-sign-in";
+/// How long after starting an activation can still be macOS's own, not the user's.
+#[cfg(target_os = "macos")]
+const STARTING: std::time::Duration = std::time::Duration::from_secs(5);
 
 type PlatformState = Arc<dyn Platform>;
 /// Snapshots of the desk; set up once the settings folder is known.
@@ -280,7 +283,10 @@ fn starts_at_sign_in(app: AppHandle) -> Result<bool, String> {
 fn set_starts_at_sign_in(app: AppHandle, on: bool) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt;
     let auto = app.autolaunch();
-    if on { auto.enable() } else { auto.disable() }.map_err(|e| e.to_string())
+    if on { auto.enable() } else { auto.disable() }.map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    mac_app::starts_itself(on);
+    Ok(())
 }
 
 /// Whether to open the board as MingDesk starts: always when the user opened it; at sign-in only when there's a
@@ -561,14 +567,6 @@ pub fn run() {
             // A Dock app with the standard menus; the menu-bar icon stays too (PLAN.md §7.13, 2026-11-22).
             build_tray(app.handle())?;
             start_hub(app.handle());
-            #[cfg(target_os = "macos")]
-            {
-                let handle = app.handle().clone();
-                mac_app::on_activate(move || {
-                    log::event("app became active");
-                    show_board(&handle);
-                });
-            }
             if let Some(path) = known_path(app.handle()) {
                 *app.state::<KnownState>().lock().unwrap() = live::load(&path);
             }
@@ -577,8 +575,28 @@ pub fn run() {
             // Launching MingDesk opens the board, as any Mac app opens its window.
             let at_sign_in = std::env::args().any(|a| a == AT_SIGN_IN);
             let offer = app.state::<SnapState>().view().is_ok_and(|v| v.offer.is_some());
-            if opens_board(at_sign_in, offer) {
+            let opens = opens_board(at_sign_in, offer);
+            if opens {
                 show_board(app.handle());
+            }
+            #[cfg(target_os = "macos")]
+            {
+                use tauri_plugin_autostart::ManagerExt;
+                mac_app::starts_itself(app.autolaunch().is_enabled().unwrap_or(false));
+                // Starting makes MingDesk the active app. When the board is to stay closed, that first time only
+                // hands focus back, so that a later ⌘-Tab to MingDesk is a real switch and opens the board.
+                let started = std::time::Instant::now();
+                let quiet = std::cell::Cell::new(!opens);
+                let handle = app.handle().clone();
+                mac_app::on_activate(move || {
+                    if quiet.replace(false) && started.elapsed() < STARTING {
+                        log::event("started at sign-in: staying in the background");
+                        let _ = handle.hide();
+                        return;
+                    }
+                    log::event("app became active");
+                    show_board(&handle);
+                });
             }
             Ok(())
         })

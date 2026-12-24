@@ -65,7 +65,13 @@ impl Service {
     }
 
     fn supported(&self) -> Result<(), String> {
-        if self.platform.can_restore() { Ok(()) } else { Err("Snapshots work on Windows only so far.".into()) }
+        if self.platform.can_restore() {
+            Ok(())
+        } else if !self.platform.permission().usable() {
+            Err("MingDesk needs the Accessibility permission first. Open MingDesk to allow it.".into())
+        } else {
+            Err("Snapshots don't work on this system yet.".into())
+        }
     }
 
     /// Changes the store and saves it; if saving fails, nothing changes.

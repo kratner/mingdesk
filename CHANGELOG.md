@@ -2,18 +2,21 @@
 
 ## 0.3.0 (not released yet)
 
-- **Snapshots (Windows): bring your desk back after a restart.** Save Snapshot saves which apps are open and where
+- **Snapshots: bring your desk back after a restart.** Save Snapshot saves which apps are open and where
   their windows sit; Restore starts the ones that aren't open and puts every window back, on its display, minimized
   or maximized as it was, and lists anything that didn't return. MingDesk also keeps one automatically, brought up
-  to date every minute, and offers it the next time it opens after a restart. File Explorer windows reopen on their
-  folders. Not saved: what's inside a window, how an app was started, and which
+  to date every minute, and offers it the next time it opens after a restart. File Explorer and Finder windows reopen on
+  their folders. Not saved: what's inside a window, how an app was started, and which
   virtual desktop it was on.
 - **Switch between layouts.** A snapshot with a name is a layout: click it under Switch to. When its apps are open
   already the switch is quick: all windows move at once, and those in place stay put. Saving under the same name
   updates it. **Close unused apps**, off by default, then asks apps the layout doesn't have to close; they can
   still ask you to save, and nothing is forced.
+  On the Mac this closes their windows; the apps themselves keep running.
+- **On the Mac:** a full-screen window goes back to full screen. A Finder window on an empty folder, or on a place
+  that isn't one folder (Recents, a search), reopens without it.
 - **Settings**, with its first option: start MingDesk when you sign in. Off unless you turn it on. Started that way,
-  MingDesk waits in the tray, and opens the board only when it has a desk to offer back.
+  MingDesk waits in the tray or menu bar, and opens the board only when it has a desk to offer back.
 - **Command line and MCP server** (`bin/mingdesk`, `agent/mcp.ts`; Node 22.18 or later): list, search, focus and
   minimize windows, and list, save and restore snapshots, and switch layouts, from a script or an AI agent. They talk to the running
   MingDesk over a local channel only you can write to. Closing windows or apps and deleting snapshots are command line only.

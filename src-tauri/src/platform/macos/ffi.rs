@@ -1,7 +1,7 @@
 //! The C functions MingDesk calls on the Mac, declared by hand as M0 did. Private ones (leading underscore or
 //! CGS) are marked; PLAN.md §7.12 says why they're used and what happens if one goes away.
 
-#![allow(non_snake_case, non_upper_case_globals)]
+#![allow(non_snake_case, non_upper_case_globals, non_camel_case_types)]
 
 use core_foundation::array::CFArrayRef;
 use core_foundation::data::CFDataRef;
@@ -76,6 +76,7 @@ unsafe extern "C" {
     ) -> AXError;
     pub fn AXUIElementPerformAction(element: AXUIElementRef, action: CFStringRef) -> AXError;
     pub fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, seconds: f32) -> AXError;
+    pub fn AXValueCreate(kind: u32, value: *const c_void) -> CFTypeRef;
     pub fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> bool;
     pub fn AXObserverCreate(
         pid: i32,
@@ -149,4 +150,45 @@ pub fn display_uuid(display: CGDirectDisplayID) -> CFTypeRef {
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     pub fn CFUUIDCreateString(allocator: CFTypeRef, uuid: CFTypeRef) -> CFStringRef;
+    pub fn CFNotificationCenterGetDistributedCenter() -> *const c_void;
+    pub fn CFNotificationCenterAddObserver(
+        center: *const c_void,
+        observer: *const c_void,
+        callback: CFNotificationCallback,
+        name: CFStringRef,
+        object: *const c_void,
+        suspension: isize,
+    );
+}
+
+pub type CFNotificationCallback = extern "C" fn(
+    center: *const c_void,
+    observer: *mut c_void,
+    name: CFStringRef,
+    object: *const c_void,
+    info: *const c_void,
+);
+pub const CFNotificationSuspensionBehaviorDeliverImmediately: isize = 4;
+
+/// bsm/audit.h: the login session this process belongs to (ai_asid).
+#[repr(C)]
+#[derive(Default)]
+pub struct auditinfo_addr {
+    pub ai_auid: u32,
+    pub ai_mask: [u32; 2],
+    /// Port, type and a 16-byte address.
+    pub ai_termid: [u32; 6],
+    pub ai_asid: i32,
+    pub ai_flags: u64,
+}
+
+unsafe extern "C" {
+    pub fn getaudit_addr(info: *mut auditinfo_addr, size: i32) -> i32;
+    pub fn sysctlbyname(
+        name: *const std::ffi::c_char,
+        old: *mut c_void,
+        old_len: *mut usize,
+        new: *mut c_void,
+        new_len: usize,
+    ) -> i32;
 }

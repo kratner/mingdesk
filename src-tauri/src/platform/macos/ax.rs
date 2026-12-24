@@ -8,8 +8,10 @@ use core_foundation::base::{CFType, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::data::CFData;
 use core_foundation::string::CFString;
+use core_foundation::url::CFURL;
 use std::collections::HashSet;
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// How long MingDesk waits for an app that doesn't answer before moving on, in seconds.
@@ -91,7 +93,15 @@ impl Element {
     }
 
     pub fn windows(&self) -> Vec<Element> {
-        let Some(list) = self.attr("AXWindows") else {
+        self.elements("AXWindows")
+    }
+
+    pub fn children(&self) -> Vec<Element> {
+        self.elements("AXChildren")
+    }
+
+    pub fn elements(&self, name: &str) -> Vec<Element> {
+        let Some(list) = self.attr(name) else {
             return Vec::new();
         };
         if list.type_of() != CFArray::<CFType>::type_id() {
@@ -103,16 +113,52 @@ impl Element {
         list.iter().map(|w| Element(w.clone())).collect()
     }
 
+    /// A file URL attribute, as a path.
+    pub fn url(&self, name: &str) -> Option<PathBuf> {
+        let url = self.attr(name)?.downcast::<CFURL>()?;
+        url.get_string()
+            .to_string()
+            .starts_with("file:")
+            .then(|| url.to_path())
+            .flatten()
+    }
+
+    /// How long calls on this element wait for its app, in seconds.
+    pub fn set_timeout(&self, seconds: f32) {
+        // SAFETY: plain call.
+        unsafe { AXUIElementSetMessagingTimeout(self.ptr(), seconds) };
+    }
+
+    pub fn set_position(&self, x: f64, y: f64) -> Result<(), String> {
+        self.set_value("AXPosition", kAXValueCGPointType, CGPoint { x, y })
+    }
+
+    pub fn set_size(&self, width: f64, height: f64) -> Result<(), String> {
+        self.set_value("AXSize", kAXValueCGSizeType, CGSize { width, height })
+    }
+
+    fn set_value<T>(&self, name: &str, kind: u32, value: T) -> Result<(), String> {
+        // SAFETY: `kind` matches T (CGPoint or CGSize), which AXValueCreate copies; null is checked.
+        let v = unsafe { AXValueCreate(kind, &value as *const T as *const c_void) };
+        if v.is_null() {
+            return Err(format!("{name} can't be set to that"));
+        }
+        self.set(name, &unsafe { CFType::wrap_under_create_rule(v) })
+    }
+
     pub fn set_bool(&self, name: &str, value: bool) -> Result<(), String> {
+        self.set(name, &CFBoolean::from(value).as_CFType())
+    }
+
+    fn set(&self, name: &str, value: &CFType) -> Result<(), String> {
         let key = CFString::new(name);
-        let v = if value {
-            CFBoolean::true_value()
-        } else {
-            CFBoolean::false_value()
-        };
         // SAFETY: plain call; both CF objects live across it.
         match unsafe {
-            AXUIElementSetAttributeValue(self.ptr(), key.as_concrete_TypeRef(), v.as_CFTypeRef())
+            AXUIElementSetAttributeValue(
+                self.ptr(),
+                key.as_concrete_TypeRef(),
+                value.as_CFTypeRef(),
+            )
         } {
             err if err == kAXErrorSuccess => Ok(()),
             err => Err(format!(

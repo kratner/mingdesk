@@ -15,10 +15,11 @@ mod cf;
 mod cg;
 mod ffi;
 mod icons;
+mod reopen;
 mod spaces;
 mod watch;
 
-use super::{Desktop, Permission, Platform, Sink, Snapshot, WindowInfo};
+use super::{Desktop, Permission, Platform, Rect, Reopen, Sink, Sit, Snapshot, WindowInfo};
 use ax::Element;
 use core_foundation::base::TCFType;
 use core_foundation::boolean::CFBoolean;
@@ -340,6 +341,32 @@ impl Platform for MacPlatform {
         watch::start(sink);
     }
 
+    /// Moving windows needs Accessibility, as seeing them does.
+    fn can_restore(&self) -> bool {
+        self.permission().usable()
+    }
+    fn reopen_details(&self, windows: &[WindowInfo]) -> Vec<Reopen> {
+        reopen::details(windows)
+    }
+    fn launch(&self, app_id: &str, how: &Reopen) -> Result<(), String> {
+        reopen::launch(app_id, how)
+    }
+    fn place(&self, window: u32, frame: Rect, sit: Sit) -> Result<(), String> {
+        self.place_all(&[(window, frame, sit)]).remove(0)
+    }
+    fn place_all(&self, moves: &[(u32, Rect, Sit)]) -> Vec<Result<(), String>> {
+        reopen::place_all(moves)
+    }
+    fn restack(&self, back_to_front: &[u32]) {
+        reopen::restack(back_to_front);
+    }
+    fn session(&self) -> Option<String> {
+        reopen::session()
+    }
+    fn ending(&self) -> bool {
+        reopen::ending()
+    }
+
     fn app_icon(&self, app_id: &str) -> Option<Vec<u8>> {
         icons::icon(app_id)
     }
@@ -540,5 +567,112 @@ mod probe {
             minimized > 0 && focused > 0 && created > 0 && closed > 0,
             "every step was heard"
         );
+    }
+
+    /// What a snapshot would save about the Finder windows open now. Reads only; prints no names.
+    /// `cargo test --lib finder_folders -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn finder_folders_are_found() {
+        let started = Instant::now();
+        let windows: Vec<_> = read(Sources::ALL)
+            .0
+            .windows
+            .into_iter()
+            .filter(|w| w.app_id.as_deref() == Some("com.apple.finder"))
+            .collect();
+        println!("read in {:?}", started.elapsed());
+        let started = Instant::now();
+        for r in MacPlatform.reopen_details(&windows) {
+            println!("folder found: {}", r.folder.is_some_and(|f| std::path::Path::new(&f).is_dir()));
+        }
+        println!("{} windows, {:?}", windows.len(), started.elapsed());
+    }
+
+    /// A snapshot of two Finder windows of its own, closed and then restored, then quick switches between two
+    /// layouts. Takes focus and moves only its own windows: ask first.
+    /// `cargo test --lib e2e_snapshot -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn e2e_snapshot_round_trip() {
+        use crate::snapshots;
+        let root = std::env::temp_dir().canonicalize().unwrap();
+        let root = root.join(format!("mingdesk-snap-e2e-{}", std::process::id()));
+        let names = ["mingdesk-snap-a", "mingdesk-snap-b"];
+        let find = |n: &str| read(Sources::ALL).0.windows.into_iter().find(|w| w.title == n);
+        let wait = |n: &str, there: bool| {
+            for _ in 0..50 {
+                if find(n).is_some() == there {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            panic!("{n}: expected there={there}");
+        };
+        let near = |a: &Rect, b: &Rect| {
+            [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 2.0)
+        };
+        let main = cg::displays().into_iter().find(|(_, d)| d.main).unwrap().1.frame;
+        let mut want = Vec::new();
+        for (i, n) in names.iter().enumerate() {
+            let dir = root.join(n);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("safe to delete.txt"), "MingDesk test\n").unwrap();
+            let how = Reopen { folder: Some(dir.display().to_string()), ..Default::default() };
+            MacPlatform.launch("com.apple.finder", &how).unwrap();
+            wait(n, true);
+            let at = Rect::new(main.x + 80.0 + 300.0 * i as f64, main.y + 60.0, 800.0, 500.0);
+            MacPlatform.place(find(n).unwrap().id, at, Sit::Normal).unwrap();
+            let got = find(n).unwrap().frame;
+            assert!(near(&got, &at), "place returned before the window was there: {got:?} vs {at:?}");
+            want.push(got);
+        }
+        let ours = |mut s: snapshots::Saved| {
+            s.windows.retain(|w| names.contains(&w.title.as_str()));
+            s
+        };
+        let saved = ours(snapshots::capture(&MacPlatform, 0).unwrap());
+        assert!(saved.windows.len() == 2 && saved.windows.iter().all(|w| w.reopen.folder.is_some()), "{saved:?}");
+        for n in names {
+            MacPlatform.close(find(n).unwrap().id).unwrap();
+            wait(n, false);
+        }
+        let done = snapshots::restore(&MacPlatform, &saved, false, |_| {}, std::thread::sleep).unwrap();
+        println!("{done:?}");
+        let back: Vec<_> = names.iter().map(|n| find(n).map(|w| w.frame)).collect();
+
+        // Two layouts of open windows, the second with one minimized.
+        let at = Rect::new(main.x + 200.0, main.y + 200.0, 700.0, 450.0);
+        MacPlatform.place(find(names[0]).unwrap().id, at, Sit::Normal).unwrap();
+        MacPlatform.place(find(names[1]).unwrap().id, at, Sit::Minimized).unwrap();
+        let second = ours(snapshots::capture(&MacPlatform, 0).unwrap());
+        let mut switched = Vec::new();
+        for (layout, minimized) in [(&saved, false), (&second, true), (&saved, false)] {
+            let started = Instant::now();
+            snapshots::restore(&MacPlatform, layout, false, |_| {}, std::thread::sleep).unwrap();
+            let took = started.elapsed();
+            let order: Vec<_> = names.iter().map(|n| find(n).map(|w| (w.order, w.minimized))).collect();
+            println!("switched in {took:?}; order and minimized {order:?}");
+            switched.push((took, minimized, names.map(|n| find(n).unwrap())));
+        }
+        for n in names {
+            if let Some(w) = find(n) {
+                let _ = MacPlatform.close(w.id);
+                wait(n, false);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!((done.placed, done.missing.len()), (2, 0));
+        for (g, w) in back.iter().zip(&want) {
+            assert!(near(&g.expect("came back"), w), "{g:?} vs {w:?}");
+        }
+        for (took, minimized, [a, b]) in &switched {
+            assert!(*took < Duration::from_secs(4), "{took:?}");
+            assert!(near(&a.frame, if *minimized { &at } else { &want[0] }), "{a:?}");
+            assert_eq!(b.minimized, *minimized);
+            assert!(*minimized || near(&b.frame, &want[1]), "{b:?}");
+            // `b` was opened last, so it's in front in the first layout.
+            assert!(*minimized || b.order < a.order, "stacking order: a {} b {}", a.order, b.order);
+        }
     }
 }

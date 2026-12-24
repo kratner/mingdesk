@@ -8,6 +8,7 @@ use objc2::msg_send;
 use objc2::rc::autoreleasepool;
 use objc2::runtime::{AnyClass, AnyObject};
 use std::collections::HashMap;
+use std::path::Path;
 
 fn string_of(obj: *mut AnyObject) -> Option<String> {
     // SAFETY: callers pass an NSString (or null), which is a CFString.
@@ -117,5 +118,33 @@ pub fn activate(pid: i32, all_windows: bool) -> Result<(), String> {
         } else {
             Err("macOS didn't let MingDesk bring that app forward".into())
         }
+    })
+}
+
+/// What Finder calls a file or folder ("Macintosh HD" for /, a folder's name in the user's language).
+pub fn display_name(path: &Path) -> Option<String> {
+    let class = AnyClass::get(c"NSFileManager")?;
+    let path = CFString::new(path.to_str()?);
+    autoreleasepool(|_| unsafe {
+        // SAFETY: documented NSFileManager API, safe on any thread for the default manager.
+        let files: *mut AnyObject = msg_send![class, defaultManager];
+        string_of(msg_send![files, displayNameAtPath: path.as_concrete_TypeRef() as *mut AnyObject])
+    })
+}
+
+/// Whether macOS knows an app with this bundle id.
+pub fn installed(bundle_id: &str) -> bool {
+    let Some(class) = AnyClass::get(c"NSWorkspace") else {
+        return false;
+    };
+    let id = CFString::new(bundle_id);
+    autoreleasepool(|_| unsafe {
+        // SAFETY: documented NSWorkspace API; returns an NSURL or nil.
+        let workspace: *mut AnyObject = msg_send![class, sharedWorkspace];
+        let url: *mut AnyObject = msg_send![
+            workspace,
+            URLForApplicationWithBundleIdentifier: id.as_concrete_TypeRef() as *mut AnyObject
+        ];
+        !url.is_null()
     })
 }

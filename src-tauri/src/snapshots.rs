@@ -612,6 +612,7 @@ mod tests {
         assert_eq!(app_key(&slack("4.53.304.0")), app_key(&slack("4.54.1.0")));
         assert_eq!(app_key(r"C:\X\app-1.2.3\x.exe"), app_key(r"c:\x\app-1.3.0\X.exe"));
         assert_ne!(app_key(r"C:\X\a.exe"), app_key(r"C:\X\b.exe"));
+        assert_eq!(app_key("com.microsoft.VSCode"), "com.microsoft.vscode", "a Mac bundle id, whole");
     }
 
     #[test]

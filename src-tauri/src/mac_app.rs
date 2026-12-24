@@ -7,6 +7,7 @@ use core_foundation::string::CFString;
 use objc2::msg_send;
 use objc2::rc::autoreleasepool;
 use objc2::runtime::{AnyClass, AnyObject};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Calls `f` each time MingDesk becomes the active app (⌘-Tab, a click on one of its windows, launch).
 pub fn on_activate(f: impl Fn() + 'static) {
@@ -28,4 +29,26 @@ pub fn on_activate(f: impl Fn() + 'static) {
         ];
     });
     crate::log::event("on_activate: listening for NSApplicationDidBecomeActive");
+}
+
+/// macOS reopens the apps that were running at the last logout. When MingDesk starts at sign-in by itself, that
+/// would start it twice, the second time with the board open, so it asks to be left out.
+pub fn starts_itself(on: bool) {
+    static NOW: AtomicBool = AtomicBool::new(false);
+    // macOS counts these calls, so each is made once per change.
+    if NOW.swap(on, Ordering::SeqCst) == on {
+        return;
+    }
+    let Some(class) = AnyClass::get(c"NSApplication") else {
+        return;
+    };
+    autoreleasepool(|_| unsafe {
+        // SAFETY: documented NSApplication API, thread safe.
+        let app: *mut AnyObject = msg_send![class, sharedApplication];
+        if on {
+            let _: () = msg_send![app, disableRelaunchOnLogin];
+        } else {
+            let _: () = msg_send![app, enableRelaunchOnLogin];
+        }
+    });
 }

@@ -202,4 +202,4 @@ bin/mingdesk help                    # everything; --json on any command
 claude mcp add mingdesk -s user -- node --no-warnings /path/to/mingdesk/agent/mcp.ts
 ```
 
-Snapshots work on Windows so far. Tests: `cd agent && npm test` (needs Rust; uses made-up windows).
+Snapshots work on Windows and macOS (on the Mac, once Accessibility is allowed). Tests: `cd agent && npm test` (needs Rust; uses made-up windows).
