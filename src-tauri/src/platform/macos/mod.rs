@@ -360,6 +360,9 @@ impl Platform for MacPlatform {
     fn restack(&self, back_to_front: &[u32]) {
         reopen::restack(back_to_front);
     }
+    fn close_unused(&self, windows: &[WindowInfo]) -> Result<(), String> {
+        reopen::close_unused(self, windows)
+    }
     fn session(&self) -> Option<String> {
         reopen::session()
     }

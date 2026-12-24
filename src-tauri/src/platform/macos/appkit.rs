@@ -148,3 +148,16 @@ pub fn installed(bundle_id: &str) -> bool {
         !url.is_null()
     })
 }
+
+/// Asks the app to quit, as ⌘Q would; it may still ask to save. Never forces it.
+pub fn quit(pid: i32) -> Result<(), String> {
+    autoreleasepool(|_| {
+        let app = running_app(pid);
+        // SAFETY: documented NSRunningApplication method, on a live object.
+        if !app.is_null() && unsafe { msg_send![app, terminate] } {
+            Ok(())
+        } else {
+            Err("macOS couldn't ask that app to quit.".into())
+        }
+    })
+}

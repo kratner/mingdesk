@@ -247,6 +247,15 @@ pub trait Platform: Send + Sync {
     }
     /// Puts these windows in this stacking order, back-most first, without activating any.
     fn restack(&self, _back_to_front: &[u32]) {}
+    /// Asks an app the layout doesn't have to close ("Close unused apps"); it may still ask to save. `windows` are
+    /// all of its windows; the ones on another desktop, out of sight, stay.
+    fn close_unused(&self, windows: &[WindowInfo]) -> Result<(), String> {
+        let mut out = Err("It has no window in sight.".into());
+        for w in windows.iter().filter(|w| w.on_current_desktop) {
+            out = self.close(w.id).or(out);
+        }
+        out
+    }
     /// Identifies this sign-in: the same until the user signs out or the computer restarts.
     fn session(&self) -> Option<String> {
         None

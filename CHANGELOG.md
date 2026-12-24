@@ -12,7 +12,8 @@
   already the switch is quick: all windows move at once, and those in place stay put. Saving under the same name
   updates it. **Close unused apps**, off by default, then asks apps the layout doesn't have to close; they can
   still ask you to save, and nothing is forced.
-  On the Mac this closes their windows; the apps themselves keep running.
+  On the Mac the apps quit, except Finder and apps that also have windows on another desktop: only their
+  windows in sight close.
 - **On the Mac:** a full-screen window goes back to full screen. A Finder window on an empty folder, or on a place
   that isn't one folder (Recents, a search), reopens without it.
 - **Settings**, with its first option: start MingDesk when you sign in. Off unless you turn it on. Started that way,

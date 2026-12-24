@@ -392,12 +392,20 @@ pub fn restore(
     platform.restack(&order);
     if close_unused {
         let (_, live) = look()?;
+        // Whole apps only: another window of an app the snapshot has stays.
+        let mut unused: Vec<Vec<WindowInfo>> = Vec::new();
         for (w, k) in live.iter().zip(keys(&live)) {
-            // Whole apps only: another window of an app the snapshot has stays. So does anything on another
-            // virtual desktop, out of sight.
-            let unused = k.is_some_and(|k| !items.iter().any(|i| i.key == k));
-            if unused && w.on_current_desktop && platform.close(w.id).is_ok() && !progress.closing.contains(&w.app) {
-                progress.closing.push(w.app.clone());
+            if k.is_none_or(|k| items.iter().any(|i| i.key == k)) {
+                continue;
+            }
+            match unused.iter_mut().find(|a| a[0].pid == w.pid) {
+                Some(app) => app.push(w.clone()),
+                None => unused.push(vec![w.clone()]),
+            }
+        }
+        for app in unused {
+            if platform.close_unused(&app).is_ok() && !progress.closing.contains(&app[0].app) {
+                progress.closing.push(app[0].app.clone());
             }
         }
     }

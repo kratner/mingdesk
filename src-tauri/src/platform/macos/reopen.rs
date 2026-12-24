@@ -4,7 +4,7 @@
 //! App ids are bundle ids. macOS has no "maximized": `Sit::Maximized` only comes from a window that was full
 //! screen, so that's what it goes back to.
 
-use super::super::{Rect, Reopen, Sit, WindowInfo};
+use super::super::{Platform, Rect, Reopen, Sit, WindowInfo};
 use super::ax::Element;
 use super::{appkit, cg, element_for, ffi};
 use core_foundation::base::TCFType;
@@ -316,6 +316,24 @@ fn to_raise(back_to_front: &[u32], screen: &[u32]) -> Vec<u32> {
     want
 }
 
+/// Quits the app, as ⌘Q would (Keith, 2026-12-23). Finder is always running, so only its windows close; the same
+/// for an app that also has windows on another desktop, which quitting would take away unseen.
+pub fn close_unused(platform: &dyn Platform, windows: &[WindowInfo]) -> Result<(), String> {
+    if quits(windows) {
+        return appkit::quit(windows[0].pid);
+    }
+    let mut out = Err("It has no window in sight.".into());
+    for w in windows.iter().filter(|w| w.on_current_desktop) {
+        out = platform.close(w.id).or(out);
+    }
+    out
+}
+
+fn quits(windows: &[WindowInfo]) -> bool {
+    !windows.is_empty()
+        && windows.iter().all(|w| w.on_current_desktop && w.app_id.as_deref() != Some(FINDER))
+}
+
 /// The boot's id with the login session's (the one `launchctl print gui/<uid>` calls asid): macOS numbers login
 /// sessions anew after each restart. Not the boot time, which shifts whenever the clock is corrected.
 pub fn session() -> Option<String> {
@@ -418,6 +436,38 @@ mod tests {
         assert_eq!(to_raise(&[3, 2, 1], &[2, 1, 3]), [3, 2, 1]);
         assert_eq!(to_raise(&[7, 2, 1], &[2, 1]), [2, 1], "7 is on another desktop");
         assert!(to_raise(&[], &[1]).is_empty());
+    }
+
+    #[test]
+    fn unused_apps_quit_except_finder_and_ones_with_windows_out_of_sight() {
+        use crate::platform::fake::window;
+        let mut w = window(1, "Notes", "n", Rect::default(), 0);
+        assert!(quits(&[w.clone(), w.clone()]) && !quits(&[]));
+        let mut away = w.clone();
+        away.on_current_desktop = false;
+        assert!(!quits(&[w.clone(), away]));
+        w.app_id = Some(FINDER.into());
+        assert!(!quits(&[w]));
+    }
+
+    /// Starts Calculator in the background and quits it. Does nothing if it's open already.
+    /// `cargo test --lib e2e_quit -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn e2e_quit_an_unused_app() {
+        const APP: &str = "com.apple.calculator";
+        let mac = super::super::MacPlatform;
+        let open = || -> Vec<WindowInfo> {
+            let all = mac.snapshot().unwrap().windows;
+            all.into_iter().filter(|w| w.app_id.as_deref() == Some(APP)).collect()
+        };
+        assert!(open().is_empty(), "Calculator is open: close it first");
+        launch(APP, &Reopen::default()).unwrap();
+        assert!(until(Duration::from_secs(10), || !open().is_empty()), "it never opened");
+        let windows = open();
+        close_unused(&mac, &windows).unwrap();
+        let running = || appkit::app_info(windows[0].pid).bundle_id.is_some();
+        assert!(until(Duration::from_secs(10), || !running()), "still running");
     }
 
     #[test]
