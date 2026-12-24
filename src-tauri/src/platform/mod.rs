@@ -241,6 +241,10 @@ pub trait Platform: Send + Sync {
     fn place(&self, _window: u32, _frame: Rect, _sit: Sit) -> Result<(), String> {
         Err("MingDesk can't move windows on this system yet.".into())
     }
+    /// Places several windows, at once where the platform can. One answer each, in the same order.
+    fn place_all(&self, moves: &[(u32, Rect, Sit)]) -> Vec<Result<(), String>> {
+        moves.iter().map(|(id, frame, sit)| self.place(*id, *frame, *sit)).collect()
+    }
     /// Puts these windows in this stacking order, back-most first, without activating any.
     fn restack(&self, _back_to_front: &[u32]) {}
     /// Identifies this sign-in: the same until the user signs out or the computer restarts.

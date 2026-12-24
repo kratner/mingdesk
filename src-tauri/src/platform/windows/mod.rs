@@ -215,6 +215,13 @@ impl Platform for WinPlatform {
         let _physical = PhysicalPixels::enter();
         reopen::place(window, frame, sit)
     }
+    fn place_all(&self, moves: &[(u32, Rect, Sit)]) -> Vec<Result<(), String>> {
+        // Placing waits for each app to respond, so side by side a whole desk takes as long as its slowest window.
+        std::thread::scope(|s| {
+            let all: Vec<_> = moves.iter().map(|(id, f, sit)| s.spawn(|| self.place(*id, *f, *sit))).collect();
+            all.into_iter().map(|t| t.join().unwrap_or_else(|_| Err("It couldn't be moved.".into()))).collect()
+        })
+    }
     fn restack(&self, back_to_front: &[u32]) {
         actions::raise(back_to_front);
     }
@@ -420,8 +427,27 @@ mod probe {
             WinPlatform.close(find(n).unwrap().id).unwrap();
             wait(n, false);
         }
-        let done = snapshots::restore(&WinPlatform, &saved, |_| {}, std::thread::sleep).unwrap();
+        let done = snapshots::restore(&WinPlatform, &saved, false, |_| {}, std::thread::sleep).unwrap();
         println!("{done:?}");
+        // Switching between two layouts of windows that are open: quick, and exact both ways.
+        for (i, n) in names.iter().enumerate() {
+            let at = Rect::new(main.x + 200.0, main.y + 100.0 + 300.0 * i as f64, 700.0, 500.0);
+            WinPlatform.place(find(n).unwrap().id, at, Sit::Normal).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let other: Vec<_> = names.iter().map(|n| find(n).unwrap().frame).collect();
+        let mut second = snapshots::capture(&WinPlatform, 0).unwrap();
+        second.windows.retain(|w| names.iter().any(|n| w.title.starts_with(n)));
+        for (layout, frames) in [(&saved, &want), (&second, &other), (&saved, &want)] {
+            let at = Instant::now();
+            snapshots::restore(&WinPlatform, layout, false, |_| {}, std::thread::sleep).unwrap();
+            println!("switched in {:?}", at.elapsed());
+            assert!(at.elapsed() < Duration::from_secs(2));
+            for (n, f) in names.iter().zip(frames) {
+                let g = find(n).unwrap().frame;
+                assert!((g.x - f.x).abs() <= 2.0 && (g.y - f.y).abs() <= 2.0 && (g.w - f.w).abs() <= 2.0, "{g:?} vs {f:?}");
+            }
+        }
         let got: Vec<_> = names.iter().map(|n| find(n).map(|w| w.frame)).collect();
         for n in names {
             if let Some(w) = find(n) {

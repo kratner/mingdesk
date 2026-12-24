@@ -2,17 +2,21 @@
 
 ## 0.3.0 (not released yet)
 
-- **Snapshots (Windows): bring your desk back after a restart.** Take snapshot saves which apps are open and where
+- **Snapshots (Windows): bring your desk back after a restart.** Save Snapshot saves which apps are open and where
   their windows sit; Restore starts the ones that aren't open and puts every window back, on its display, minimized
   or maximized as it was, and lists anything that didn't return. MingDesk also keeps one automatically, brought up
   to date every minute, and offers it the next time it opens after a restart. File Explorer windows reopen on their
-  folders. Restoring never closes anything. Not saved: what's inside a window, how an app was started, and which
+  folders. Not saved: what's inside a window, how an app was started, and which
   virtual desktop it was on.
+- **Switch between layouts.** A snapshot with a name is a layout: click it under Switch to. When its apps are open
+  already the switch is quick: all windows move at once, and those in place stay put. Saving under the same name
+  updates it. **Close unused apps**, off by default, then asks apps the layout doesn't have to close; they can
+  still ask you to save, and nothing is forced.
 - **Settings**, with its first option: start MingDesk when you sign in. Off unless you turn it on. Started that way,
   MingDesk waits in the tray, and opens the board only when it has a desk to offer back.
 - **Command line and MCP server** (`bin/mingdesk`, `agent/mcp.ts`; Node 22.18 or later): list, search, focus and
-  minimize windows, and list, take and restore snapshots, from a script or an AI agent. They talk to the running
-  MingDesk over a local channel only you can write to. Closing windows and deleting snapshots are command line only.
+  minimize windows, and list, save and restore snapshots, and switch layouts, from a script or an AI agent. They talk to the running
+  MingDesk over a local channel only you can write to. Closing windows or apps and deleting snapshots are command line only.
 
 ## 0.2.11 (2026-12-09)
 

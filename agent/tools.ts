@@ -12,6 +12,26 @@ const slim = (w: any) => ({
 const when = (ms: number) => new Date(ms).toLocaleString();
 const window = { window: z.number().int().describe('The window id, from desk.list or windows.search') };
 const snapshot = { id: z.number().int().describe('The snapshot id, from snapshots.list') };
+/** Starts a restore and waits for its result. */
+async function restore(id: number, closeUnused = false) {
+  await ask('restore', { id, closeUnused });
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 150));
+    const { restore } = await ask('snapshots');
+    if (restore?.done) return restore;
+  }
+}
+async function named(name: string): Promise<number> {
+  const all = (await ask('snapshots')).snapshots.filter((s: any) => s.name);
+  const hit = all.find((s: any) => s.name.toLowerCase() === name.trim().toLowerCase());
+  if (!hit) throw new Error(`No layout is called "${name}". Saved: ${all.map((s: any) => s.name).join(', ') || 'none'}.`);
+  return hit.id;
+}
+const restored = (r: any) => [
+  `${r.placed} of ${r.total} windows in place.`,
+  ...r.missing.map((m: any) => `  ${m.app}${m.title ? `, "${m.title}"` : ''}: ${m.why}`),
+  ...(r.closing.length ? [`Asked to close: ${r.closing.join(', ')}.`] : []),
+].join('\n');
 const act = (kind: string) => async ({ window }: { window: number }) => {
   await ask('act', { action: { kind, window } });
   return { window, done: kind };
@@ -77,25 +97,33 @@ export const TOOLS = [
     text: (s: any) => s.windows.map((w: any) => `${w.app}: ${w.title}${w.folder ? ` (${w.folder})` : ''}`).join('\n'),
   }),
   tool({
-    name: 'snapshot.take', title: 'Take a snapshot', readOnly: false, rest: 'name',
-    description: 'Saves which apps are open and where their windows sit, so the desk can be put back after a restart. Not document contents.',
+    name: 'snapshot.save', title: 'Save a snapshot', aliases: ['snapshot.take'], readOnly: false, rest: 'name',
+    description: 'Saves which apps are open and where their windows sit, so the desk can be put back after a restart. Not document contents. With a name it is a layout to switch to; saving under an existing name replaces that one.',
     input: { name: z.string().optional() },
     run: async ({ name }) => ask('take', { name: name ?? null }),
-    text: (r: any) => `Saved snapshot ${r.id}.`,
+    text: (r: any) => `${r.updated ? 'Updated' : 'Saved'} snapshot ${r.id}.`,
   }),
   tool({
     name: 'snapshot.restore', title: 'Restore a snapshot', readOnly: false, positional: ['id'],
     description: 'Starts the apps in a snapshot that are not open and moves windows to where they were; closes nothing. Rearranges the person\'s screen, so do it only when they ask. Takes up to a minute; returns what did not come back.',
     input: snapshot,
-    run: async ({ id }) => {
-      await ask('restore', { id });
-      for (;;) {
-        await new Promise((r) => setTimeout(r, 500));
-        const { restore } = await ask('snapshots');
-        if (restore?.done) return restore;
-      }
-    },
-    text: (r: any) => [`${r.placed} of ${r.total} windows back.`, ...r.missing.map((m: any) => `  ${m.app}${m.title ? `, "${m.title}"` : ''}: ${m.why}`)].join('\n'),
+    run: async ({ id }) => restore(id),
+    text: restored,
+  }),
+  tool({
+    name: 'layout.switch', title: 'Switch layout', readOnly: false, rest: 'name',
+    description: 'Restores the snapshot saved under a name. Quick when its apps are open; starts any that are not; closes nothing. Rearranges the person\'s screen, so do it only when they ask.',
+    input: { name: z.string().min(1) },
+    run: async ({ name }) => restore(await named(name)),
+    text: restored,
+  }),
+  tool({
+    // CLI only, like window.close.
+    name: 'layout.only', title: 'Switch layout and close unused apps', readOnly: false, rest: 'name', mcp: false,
+    description: 'Like layout switch, then asks every app the layout does not have to close; an app may ask to save first.',
+    input: { name: z.string().min(1) },
+    run: async ({ name }) => restore(await named(name), true),
+    text: restored,
   }),
   tool({
     // CLI only: it can't be undone.

@@ -159,15 +159,16 @@ export async function watchSnapshots(onChange: () => void): Promise<() => void> 
 export async function takeSnapshot(name: string): Promise<void> {
   if (inTauri) return void (await invoke('take_snapshot', { name: name || null }));
   const s = mockSnapshots();
+  s.snapshots = s.snapshots.filter((x) => !name || x.name?.toLowerCase() !== name.toLowerCase());
   s.snapshots.unshift({ id: Date.now(), name: name || null, automatic: false, current: false, taken: Date.now(), windows: 9, apps: ['Safari', 'Notes'] });
   snapsChanged();
 }
 
-export async function restoreSnapshot(id: number): Promise<void> {
-  if (inTauri) return invoke('restore_snapshot', { id });
+export async function restoreSnapshot(id: number, closeUnused: boolean): Promise<void> {
+  if (inTauri) return invoke('restore_snapshot', { id, closeUnused });
   const s = mockSnapshots();
   s.offer = null;
-  s.restore = { snapshot: id, total: 9, placed: 8, done: true, missing: [{ app: 'Terminal', title: 'build', why: "The app didn't open this window again." }] };
+  s.restore = { snapshot: id, total: 9, placed: 8, done: true, missing: [{ app: 'Terminal', title: 'build', why: "The app didn't open this window again." }], closing: closeUnused ? ['Mail'] : [] };
   snapsChanged();
 }
 

@@ -250,12 +250,12 @@ fn snapshots(snaps: State<'_, SnapState>) -> Result<service::View, String> {
 /// Async, so reading every window's app and folder doesn't hold up the board.
 #[tauri::command(async)]
 fn take_snapshot(snaps: State<'_, SnapState>, name: Option<String>) -> Result<u64, String> {
-    snaps.take(name)
+    snaps.take(name).map(|(id, _)| id)
 }
 
 #[tauri::command]
-fn restore_snapshot(snaps: State<'_, SnapState>, id: u64) -> Result<(), String> {
-    snaps.restore(id)
+fn restore_snapshot(snaps: State<'_, SnapState>, id: u64, close_unused: bool) -> Result<(), String> {
+    snaps.restore(id, close_unused)
 }
 
 #[tauri::command]

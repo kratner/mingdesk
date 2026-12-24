@@ -106,7 +106,8 @@ impl Service {
             .ok_or_else(|| format!("There's no snapshot {id}."))
     }
 
-    pub fn take(&self, name: Option<String>) -> Result<u64, String> {
+    /// Saves the desk. Returns the snapshot's id and whether it updated one with that name.
+    pub fn take(&self, name: Option<String>) -> Result<(u64, bool), String> {
         self.supported()?;
         let s = snapshots::capture(self.platform.as_ref(), now())?;
         if s.windows.is_empty() {
@@ -128,7 +129,7 @@ impl Service {
     }
 
     /// Starts putting a snapshot back, in the background; `view().restore` follows it.
-    pub fn restore(self: &Arc<Self>, id: u64) -> Result<(), String> {
+    pub fn restore(self: &Arc<Self>, id: u64, close_unused: bool) -> Result<(), String> {
         self.supported()?;
         let saved = self.get(id)?;
         {
@@ -148,7 +149,7 @@ impl Service {
                 *me.restore.lock().unwrap() = Some(p);
                 (me.changed)();
             };
-            let out = snapshots::restore(me.platform.as_ref(), &saved, |p| set(p.clone()), std::thread::sleep);
+            let out = snapshots::restore(me.platform.as_ref(), &saved, close_unused, |p| set(p.clone()), std::thread::sleep);
             if let Err(e) = out {
                 set(Progress {
                     snapshot: id,

@@ -87,6 +87,8 @@ export interface RestoreProgress {
   placed: number;
   done: boolean;
   missing: { app: string; title: string; why: string }[];
+  /** Apps asked to close because the snapshot doesn't have them. */
+  closing: string[];
 }
 
 export interface Snapshots {

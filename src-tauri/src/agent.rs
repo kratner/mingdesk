@@ -28,7 +28,12 @@ enum Request {
     Snapshots,
     Snapshot { id: u64 },
     Take { name: Option<String> },
-    Restore { id: u64 },
+    #[serde(rename_all = "camelCase")]
+    Restore {
+        id: u64,
+        #[serde(default)]
+        close_unused: bool,
+    },
     Delete { id: u64 },
 }
 
@@ -60,8 +65,8 @@ impl Api {
             Request::Act { action } => (self.act)(action).map(|_| json!(true)),
             Request::Snapshots => to(serde_json::to_value(self.service.view()?)),
             Request::Snapshot { id } => to(serde_json::to_value(self.service.get(id)?)),
-            Request::Take { name } => self.service.take(name).map(|id| json!({ "id": id })),
-            Request::Restore { id } => self.service.restore(id).map(|_| json!(true)),
+            Request::Take { name } => self.service.take(name).map(|(id, updated)| json!({ "id": id, "updated": updated })),
+            Request::Restore { id, close_unused } => self.service.restore(id, close_unused).map(|_| json!(true)),
             Request::Delete { id } => self.service.delete(id).map(|_| json!(true)),
         }
     }

@@ -355,3 +355,7 @@ img.app-badge.app-icon { display: inline-block; background: none; border-radius:
 .settings .option { display: flex; align-items: flex-start; cursor: pointer; }
 .settings .option input { margin: 2px 8px 0 0; accent-color: var(--fo-gold); }
 .settings .option .meta { display: block; margin-top: 2px; }
+.snaps-layouts { display: flex; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.snaps-layouts > * { margin: 0 8px 4px 0; }
+.snaps-layouts label { display: inline-flex; align-items: center; margin-left: 8px; color: var(--fo-muted); cursor: pointer; }
+.snaps-layouts input { margin: 0 6px 0 0; accent-color: var(--fo-gold); }

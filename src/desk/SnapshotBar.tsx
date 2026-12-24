@@ -1,4 +1,4 @@
-// Snapshots on the board: take one, put one back, and the offer to bring the desk back after a restart.
+// Snapshots on the board: save one, switch to one (named ones are layouts, a click each), put one back, and the offer to bring the desk back after a restart.
 
 import { useCallback, useEffect, useState } from 'react';
 import { deleteSnapshot, dismissSnapshot, getSnapshots, restoreSnapshot, takeSnapshot, watchSnapshots } from './api';
@@ -19,6 +19,15 @@ function title(s: SnapshotSummary): string {
   return s.automatic ? 'Automatic, before a restart' : 'Snapshot';
 }
 
+const CLOSE_KEY = 'mingdesk.closeUnused';
+function closesUnused(): boolean {
+  try {
+    return localStorage.getItem(CLOSE_KEY) === 'yes';
+  } catch {
+    return false;
+  }
+}
+
 export function SnapshotBar({ onError }: { onError: (e: string | null) => void }) {
   const [data, setData] = useState<Snapshots | null>(null);
   const [open, setOpen] = useState(false);
@@ -27,6 +36,7 @@ export function SnapshotBar({ onError }: { onError: (e: string | null) => void }
   const [deleting, setDeleting] = useState<number | null>(null);
   // The result stays until it's closed; closing it is remembered by the restore it belongs to.
   const [closed, setClosed] = useState(false);
+  const [closeUnused, setCloseUnused] = useState(closesUnused);
 
   const refresh = useCallback(() => {
     getSnapshots().then(setData, (e) => onError(String(e)));
@@ -53,14 +63,16 @@ export function SnapshotBar({ onError }: { onError: (e: string | null) => void }
       onError(String(e));
     }
   };
-  const restore = (id: number) =>
+  const restore = (id: number, close = closeUnused) =>
     run(async () => {
       setClosed(false);
-      await restoreSnapshot(id);
+      await restoreSnapshot(id, close);
     });
 
   const { restore: progress, snapshots } = data;
   const busy = progress !== null && !progress.done;
+  const layouts = snapshots.filter((s) => s.name).sort((a, b) => a.name!.localeCompare(b.name!));
+  const updates = layouts.some((s) => s.name!.toLowerCase() === name.trim().toLowerCase());
   const offer = snapshots.find((s) => s.id === data.offer);
 
   return (
@@ -70,7 +82,7 @@ export function SnapshotBar({ onError }: { onError: (e: string | null) => void }
           <span>
             <strong>Bring your desk back?</strong> {windows(offer.windows)} from before the restart, {when(offer.taken)}.
           </span>
-          <button type="button" className="small primary" onClick={restore(offer.id)}>
+          <button type="button" className="small primary" onClick={restore(offer.id, false)}>
             Restore
           </button>
           <button type="button" className="link" onClick={run(() => dismissSnapshot(offer.id))}>
@@ -91,14 +103,14 @@ export function SnapshotBar({ onError }: { onError: (e: string | null) => void }
           >
             <input
               autoFocus
-              aria-label="Snapshot name (optional)"
-              placeholder="Name (optional)"
+              aria-label="Snapshot name"
+              placeholder="Name, e.g. Editing"
               value={name}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => e.key === 'Escape' && setNaming(false)}
             />
-            <button type="submit" className="small primary">
-              Save
+            <button type="submit" className="small primary" title={updates ? 'Replaces what is saved under this name' : undefined}>
+              {updates ? 'Update' : 'Save'}
             </button>
           </form>
         ) : (
@@ -111,7 +123,7 @@ export function SnapshotBar({ onError }: { onError: (e: string | null) => void }
               setNaming(true);
             }}
           >
-            Take snapshot
+            Save Snapshot
           </button>
         )}
         {snapshots.length > 0 && (
@@ -123,7 +135,7 @@ export function SnapshotBar({ onError }: { onError: (e: string | null) => void }
           <span className="meta" role="status">
             {busy
               ? `Restoring: ${progress.placed} of ${windows(progress.total)} back…`
-              : `Restored ${progress.placed} of ${windows(progress.total)}.`}
+              : `${progress.placed} of ${windows(progress.total)} in place.${progress.closing.length ? ` Asked to close: ${progress.closing.join(', ')}.` : ''}`}
           </span>
         )}
         {progress?.done && !closed && (
@@ -132,6 +144,31 @@ export function SnapshotBar({ onError }: { onError: (e: string | null) => void }
           </button>
         )}
       </div>
+      {layouts.length > 0 && (
+        <div className="snaps-layouts">
+          <span className="label">Switch to</span>
+          {layouts.map((s) => (
+            <button key={s.id} type="button" className="small" disabled={busy} title={s.apps.join(', ')} onClick={restore(s.id)}>
+              {s.name}
+            </button>
+          ))}
+          <label title="Apps that aren't in the snapshot are asked to close; they can still ask you to save. Off: they stay open, behind.">
+            <input
+              type="checkbox"
+              checked={closeUnused}
+              onChange={(e) => {
+                setCloseUnused(e.target.checked);
+                try {
+                  localStorage.setItem(CLOSE_KEY, e.target.checked ? 'yes' : 'no');
+                } catch {
+                  /* not kept; fine */
+                }
+              }}
+            />
+            Close unused apps
+          </label>
+        </div>
+      )}
       {progress?.done && !closed && progress.missing.length > 0 && (
         <ul className="snaps-missing" aria-label="Windows that didn't come back">
           {progress.missing.map((m, i) => (
@@ -153,7 +190,7 @@ export function SnapshotBar({ onError }: { onError: (e: string | null) => void }
               <span className="meta apps" title={s.apps.join(', ')}>
                 {s.apps.join(', ')}
               </span>
-              <button type="button" className="small" disabled={busy} onClick={restore(s.id)}>
+              <button type="button" className="small" disabled={busy} onClick={restore(s.id, closeUnused && s.name !== null)}>
                 Restore
               </button>
               {deleting === s.id ? (

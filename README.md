@@ -193,7 +193,8 @@ With MingDesk running (Node 22.18 or later):
 cd agent && npm install && cd ..
 bin/mingdesk ls                      # every window, by display
 bin/mingdesk window focus 12345
-bin/mingdesk snapshot take before the update
+bin/mingdesk snapshot save Editing
+bin/mingdesk layout switch Editing   # "layout only Editing" also closes other apps
 bin/mingdesk snapshots list
 bin/mingdesk snapshot restore 3
 bin/mingdesk help                    # everything; --json on any command

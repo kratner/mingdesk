@@ -18,6 +18,9 @@ use std::time::Duration;
 const KEEP_AUTO: usize = 5;
 /// How often a restore looks for windows that have opened.
 const TICK: Duration = Duration::from_millis(500);
+/// The same when every app is open already: only a second look, for a window that resisted.
+const QUICK_TICK: Duration = Duration::from_millis(120);
+const QUICK_STEADY: u32 = 1;
 /// How long an app gets to open its windows under the titles they had, before the rest are matched in order.
 const TITLES: u32 = 30;
 /// When a restore stops waiting for windows.
@@ -30,6 +33,9 @@ const TRIES: u32 = 3;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedWindow {
+    /// The window itself, which stays the same until it closes; only means something in the same sign-in.
+    #[serde(default)]
+    pub window: Option<u32>,
     pub app: String,
     pub app_id: String,
     pub title: String,
@@ -75,14 +81,26 @@ impl Store {
         }
     }
 
-    /// Adds one the user took.
-    pub fn add(&mut self, mut s: Saved, name: Option<String>) -> u64 {
-        s.id = self.next_id();
+    /// Adds one the user saved, or updates the one already under that name. Returns its id and whether it was
+    /// there already.
+    pub fn add(&mut self, mut s: Saved, name: Option<String>) -> (u64, bool) {
         s.name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
         s.automatic = false;
+        let same = s.name.as_ref().map(|n| n.to_lowercase());
+        let old = self
+            .snapshots
+            .iter_mut()
+            .find(|x| same.is_some() && x.name.as_ref().map(|n| n.to_lowercase()) == same);
+        if let Some(old) = old {
+            s.id = old.id;
+            let id = s.id;
+            *old = s;
+            return (id, true);
+        }
+        s.id = self.next_id();
         let id = s.id;
         self.snapshots.push(s);
-        id
+        (id, false)
     }
 
     /// Brings this sign-in's automatic snapshot up to date, or starts it.
@@ -147,6 +165,7 @@ pub fn capture(platform: &dyn Platform, now: u64) -> Result<Saved, String> {
             .into_iter()
             .zip(details)
             .map(|(w, reopen)| SavedWindow {
+                window: Some(w.id),
                 display: display_for(&w.frame, &snap.displays).map(|d| d.id.clone()),
                 app: w.app,
                 app_id: w.app_id.unwrap_or_default(),
@@ -205,6 +224,10 @@ fn near(a: &Rect, b: &Rect) -> bool {
     [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 8.0)
 }
 
+fn same(a: &Rect, b: &Rect) -> bool {
+    [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 1.0)
+}
+
 /// A window that didn't come back, and why.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Missing {
@@ -220,6 +243,8 @@ pub struct Progress {
     pub placed: usize,
     pub done: bool,
     pub missing: Vec<Missing>,
+    /// Apps asked to close because the snapshot doesn't have them. One may still be asking about unsaved work.
+    pub closing: Vec<String>,
 }
 
 struct Item<'a> {
@@ -230,11 +255,14 @@ struct Item<'a> {
     error: Option<String>,
 }
 
-/// Puts a snapshot back: starts the apps that have no window open, waits for windows, and places each. Closes
-/// nothing, and leaves windows the snapshot doesn't have alone. `sleep` is the wait between looks.
+/// Puts a snapshot back: starts the apps that have no window open, waits for windows, and places each. When all
+/// of them are open already, that's a quick switch with nothing to wait for. With `close_unused`, apps the
+/// snapshot doesn't have are then asked to close; otherwise nothing is closed, and other windows end up behind.
+/// `sleep` is the wait between looks.
 pub fn restore(
     platform: &dyn Platform,
     saved: &Saved,
+    close_unused: bool,
     mut report: impl FnMut(&Progress),
     sleep: impl Fn(Duration),
 ) -> Result<Progress, String> {
@@ -254,7 +282,23 @@ pub fn restore(
 
     let (_, live) = look()?;
     let live_keys = keys(&live);
+    if saved.session.is_some() && saved.session == platform.session() {
+        for i in &mut items {
+            i.window = live
+                .iter()
+                .zip(&live_keys)
+                .find(|(w, k)| Some(w.id) == i.saved.window && k.as_ref() == Some(&i.key))
+                .map(|(w, _)| w.id);
+        }
+    }
     match_titles(&mut items, &live, &live_keys);
+    // Everything's open: every app has at least as many windows as it had.
+    let quick = items.iter().all(|i| {
+        let open = live_keys.iter().filter(|k| k.as_ref() == Some(&i.key)).count();
+        open >= items.iter().filter(|x| x.key == i.key).count()
+            && (i.window.is_some() || i.saved.reopen.folder.is_none())
+    });
+    let (wait, settled) = if quick { (QUICK_TICK, QUICK_STEADY) } else { (TICK, STEADY) };
     let mut started: HashSet<String> = HashSet::new();
     for i in &mut items {
         // Each folder window is opened by itself; any other app is started once, if it has no window, and opens
@@ -292,10 +336,10 @@ pub fn restore(
             }
         }
         match_titles(&mut items, &live, &live_keys);
-        match_rest(&mut items, &live, &live_keys, tick >= TITLES);
+        match_rest(&mut items, &live, &live_keys, quick || tick >= TITLES);
 
-        let mut moved = false;
-        for i in &mut items {
+        let mut moves = Vec::new();
+        for (n, i) in items.iter_mut().enumerate() {
             let Some(w) = i.window.and_then(|id| live.iter().find(|w| w.id == id)) else { continue };
             let sit = if i.saved.minimized {
                 Sit::Minimized
@@ -305,6 +349,10 @@ pub fn restore(
                 Sit::Normal
             };
             let mut to = frame_now(i.saved, &saved.displays, &displays);
+            if i.placed == 0 && w.minimized == i.saved.minimized && same(&w.frame, &to) {
+                i.placed = 1; // where it should be already
+                continue;
+            }
             if sit == Sit::Maximized {
                 // Its size before maximizing isn't saved; a tenth in from each edge lands it on the right display.
                 to = Rect::new(to.x + to.w * 0.1, to.y + to.h * 0.1, to.w * 0.8, to.h * 0.8);
@@ -312,9 +360,13 @@ pub fn restore(
             let adrift = sit == Sit::Normal && (w.minimized || !near(&w.frame, &to));
             if i.placed == 0 || (adrift && i.placed < TRIES) {
                 i.placed += 1;
-                moved = true;
-                i.error = platform.place(w.id, to, sit).err();
+                moves.push((n, (w.id, to, sit)));
             }
+        }
+        let moved = !moves.is_empty();
+        let (which, moves): (Vec<usize>, Vec<_>) = moves.into_iter().unzip();
+        for (n, r) in which.into_iter().zip(platform.place_all(&moves)) {
+            items[n].error = r.err();
         }
         let placed = items.iter().filter(|i| i.placed > 0 && i.error.is_none()).count();
         if placed != progress.placed {
@@ -329,15 +381,26 @@ pub fn restore(
                 && i.error.is_none()
                 && (tick < TITLES || i.saved.reopen.folder.is_some() || started.contains(&i.key))
         });
-        if steady >= STEADY && !(waiting && may_come) {
+        if steady >= settled && !(waiting && may_come) {
             break;
         }
-        sleep(TICK);
+        sleep(wait);
     }
 
     let order: Vec<u32> =
         items.iter().rev().filter(|i| !i.saved.minimized).filter_map(|i| i.window).collect();
     platform.restack(&order);
+    if close_unused {
+        let (_, live) = look()?;
+        for (w, k) in live.iter().zip(keys(&live)) {
+            // Whole apps only: another window of an app the snapshot has stays. So does anything on another
+            // virtual desktop, out of sight.
+            let unused = k.is_some_and(|k| !items.iter().any(|i| i.key == k));
+            if unused && w.on_current_desktop && platform.close(w.id).is_ok() && !progress.closing.contains(&w.app) {
+                progress.closing.push(w.app.clone());
+            }
+        }
+    }
     progress.missing = items
         .iter()
         .filter(|i| i.window.is_none() || i.error.is_some())
@@ -403,7 +466,7 @@ mod tests {
         FakePlatform::with(vec![display("one", SCREEN, true)], windows)
     }
     fn go(p: &FakePlatform, s: &Saved) -> Progress {
-        restore(p, s, |_| {}, |_| {}).unwrap()
+        restore(p, s, false, |_| {}, |_| {}).unwrap()
     }
     fn frame(p: &FakePlatform, id: u32) -> Rect {
         p.snapshot.lock().unwrap().windows.iter().find(|w| w.id == id).unwrap().frame
@@ -434,6 +497,48 @@ mod tests {
         assert_eq!(go(&p, &saved).placed, 1);
         assert_eq!((frame(&p, 7), frame(&p, 8)), (A, B));
         assert!(!p.actions.lock().unwrap().iter().any(|a| a.starts_with("launch")));
+    }
+
+    #[test]
+    fn switching_between_layouts_of_open_windows_is_quick_even_when_titles_changed() {
+        let p = desk(vec![window(1, "Web", "Mail", A, 0), window(2, "Web", "News", B, 1), window(3, "Notes", "n", A, 2)]);
+        let first = capture(&p, 5).unwrap();
+        for w in &mut p.snapshot.lock().unwrap().windows {
+            w.title = "another tab".into();
+            w.frame = if w.id == 1 { B } else { A };
+        }
+        let slept = std::cell::Cell::new(Duration::ZERO);
+        let done = restore(&p, &first, false, |_| {}, |d| slept.set(slept.get() + d)).unwrap();
+        assert_eq!((done.placed, frame(&p, 1), frame(&p, 2)), (3, A, B));
+        assert!(slept.get() <= Duration::from_millis(300), "waited {:?}", slept.get());
+        let actions = p.actions.lock().unwrap();
+        assert!(!actions.contains(&"place 3".into()), "already in place: {actions:?}");
+    }
+
+    #[test]
+    fn unused_apps_close_only_when_asked_and_only_whole_apps_in_sight() {
+        let saved = capture(&desk(vec![window(1, "Web", "Mail", A, 0)]), 5).unwrap();
+        let mut away = window(4, "Away", "a", B, 3);
+        away.on_current_desktop = false;
+        let p = desk(vec![window(1, "Web", "Mail", B, 0), window(2, "Web", "extra", B, 1), window(3, "Music", "m", B, 2), away]);
+        assert!(go(&p, &saved).closing.is_empty());
+        assert!(!p.actions.lock().unwrap().iter().any(|a| a.starts_with("close")));
+        let done = restore(&p, &saved, true, |_| {}, |_| {}).unwrap();
+        assert_eq!(done.closing, ["Music"]);
+        let actions = p.actions.lock().unwrap();
+        assert_eq!(actions.iter().filter(|a| a.starts_with("close")).collect::<Vec<_>>(), ["close 3"]);
+    }
+
+    #[test]
+    fn saving_under_a_name_again_updates_that_layout() {
+        let p = desk(vec![window(1, "Notes", "n", A, 0)]);
+        let mut s = Store::default();
+        let (id, _) = s.add(capture(&p, 1).unwrap(), Some("Editing".into()));
+        assert_eq!(s.add(capture(&p, 2).unwrap(), Some("editing ".into())), (id, true));
+        assert_eq!((s.snapshots.len(), s.snapshots[0].taken), (1, 2));
+        s.add(capture(&p, 3).unwrap(), None);
+        s.add(capture(&p, 4).unwrap(), None);
+        assert_eq!(s.snapshots.len(), 3, "unnamed ones never replace each other");
     }
 
     #[test]
@@ -491,7 +596,7 @@ mod tests {
     fn old_automatic_snapshots_go_and_taken_ones_stay() {
         let p = desk(vec![]);
         let mut s = Store::default();
-        let mine = s.add(capture(&p, 1).unwrap(), Some(" Work ".into()));
+        let (mine, _) = s.add(capture(&p, 1).unwrap(), Some(" Work ".into()));
         for n in 0..9 {
             *p.session.lock().unwrap() = format!("s{n}");
             s.keep(capture(&p, 10 + n).unwrap());

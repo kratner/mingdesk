@@ -42,9 +42,12 @@ test('the command line lists, finds and focuses windows', async () => {
 });
 
 test('a snapshot is taken, restored and deleted', async () => {
-  const { id } = JSON.parse(await cli('snapshot take My desk --json'));
+  const { id } = JSON.parse(await cli('snapshot save My desk --json'));
   assert.match(await cli('snapshots list'), /2 windows {2}My desk/);
-  assert.equal(await cli(`snapshot restore ${id}`), '2 of 2 windows back.');
+  assert.equal(await cli(`snapshot restore ${id}`), '2 of 2 windows in place.');
+  assert.equal(await cli('snapshot save my desk'), `Updated snapshot ${id}.`);
+  assert.equal(await cli('layout switch MY DESK'), '2 of 2 windows in place.');
+  await assert.rejects(cli('layout switch nope'), /Saved: my desk/);
   assert.equal(await cli(`snapshot delete ${id}`), 'Deleted.');
   await assert.rejects(cli(`snapshot show ${id}`), /no snapshot/);
 });
@@ -59,7 +62,7 @@ test('agents get the same tools, without closing windows or deleting snapshots',
   try {
     const tools = (await mcp.tools()).map((t) => t.name);
     assert.ok(tools.includes('mingdesk_snapshot_restore'));
-    assert.ok(!tools.some((t) => /close|delete/.test(t)));
+    assert.ok(!tools.some((t) => /close|delete|only/.test(t)));
     const r = await mcp.call('mingdesk_desk_list');
     assert.equal(r.json.displays[0].windows.length, 2);
     assert.equal((await mcp.call('mingdesk_window_focus', { window: 77 })).isError, true);
